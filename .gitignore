@@ -1,0 +1,13 @@
+# 你的私密配置（含网盘地址、账号等）——绝不上传
+config.py
+
+# 密码文件（如果你自己创建了的话）
+.env
+
+# 生成的追踪表（含内部文档链接）
+tracker-output/
+*.xlsx
+
+# Python 缓存
+__pycache__/
+*.pyc
