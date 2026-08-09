@@ -1,0 +1,13 @@
+node_modules/
+
+# 构建产物：不入库，用 npm run build / npm run package:local 重新生成
+dist/
+本地运行包/dist/
+TMF-本地运行包.tar.gz
+
+# MxsDoc 域名属于隐私信息，绝不入库
+docsys.local.json
+*.local
+
+.DS_Store
+*.log

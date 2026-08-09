@@ -1,0 +1,27 @@
+{
+  "name": "tmf-file-manager",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "package:local": "npm run build && node -e \"const f=require('fs');f.rmSync('本地运行包/dist',{recursive:true,force:true});f.cpSync('dist','本地运行包/dist',{recursive:true});for(const x of ['local-server.cjs','本地运行.bat','docsys.local.json.example'])f.copyFileSync(x,'本地运行包/'+x);console.log('✓ 本地运行包已生成')\""
+  },
+  "dependencies": {
+    "@preact/signals": "^2.0.1",
+    "preact": "^10.26.4"
+  },
+  "devDependencies": {
+    "@testing-library/preact": "^3.2.4",
+    "@types/node": "^26.2.0",
+    "jsdom": "^30.0.1",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0",
+    "vite-plugin-singlefile": "^2.1.0",
+    "vitest": "^3.0.5"
+  }
+}
