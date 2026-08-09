@@ -10,6 +10,7 @@ import {
   currentCenterId,
   filter,
   getTree,
+  isPathActive,
   meta,
   openPath,
   project,
@@ -52,6 +53,8 @@ export function FileTable() {
 
   const m = meta.value
   const isLeaf = node.dirs.length === 0
+  // 未激活的目录（「本项目不适用」）在这里也要藏掉，否则目录树里没有、快速入口里却还在
+  const visibleDirs = node.dirs.filter((d) => isPathActive(`${path}/${d}`))
   const phs = getPlaceholders(m, path)
   const centerId = currentCenterId.value
   const mayUpload = can(m, user.value, 'upload', centerId)
@@ -83,11 +86,11 @@ export function FileTable() {
         )}
       </div>
 
-      {node.dirs.length > 0 && (
+      {visibleDirs.length > 0 && (
         <div style="margin-bottom:16px">
           <div class="muted" style="font-size:12px;margin-bottom:7px">子目录（点击进入）</div>
           <div class="row wrap">
-            {node.dirs.map((d) => (
+            {visibleDirs.map((d) => (
               <button key={d} class="btn sm" onClick={() => void openPath(`${path}/${d}`)}>
                 📁 {d}
               </button>
@@ -247,6 +250,8 @@ function FileRowView(props: {
   const m = meta.value
   const r = getReview(m, path, file.name)
   const note = getNote(m, path, file.name)
+  // 审核人候选来自角色表，并按当前中心过滤
+  const reviewers = reviewerOptions(m, currentCenterId.value)
   const proj = project.value!
   const fullPath = `${proj.root}/${path}`
 
@@ -291,10 +296,11 @@ function FileRowView(props: {
           onChange={(e) => setReview(path, file.name, { reviewer: (e.currentTarget as HTMLSelectElement).value })}
         >
           <option value="">—</option>
-          {reviewerOptions(m).map((n) => (
+          {reviewers.map((n) => (
             <option key={n} value={n}>{n}</option>
           ))}
-          {r.reviewer && !reviewerOptions(m).includes(r.reviewer) && (
+          {/* 历史数据里的审核人可能已经不在角色表里了，保留住不然一存就被清掉 */}
+          {r.reviewer && !reviewers.includes(r.reviewer) && (
             <option value={r.reviewer}>{r.reviewer}</option>
           )}
         </select>

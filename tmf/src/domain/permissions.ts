@@ -63,17 +63,20 @@ export function isAdmin(meta: MetaState, account: string): boolean {
 }
 
 /**
- * 审核人下拉的候选：显式配置的 reviewers 优先，
- * 为空时回退到角色表里带 review 权限的人（避免管理员忘了配 reviewers 就没得选）。
+ * 审核人下拉的候选 —— **唯一来源就是角色表**：带 review（或 admin）权限的人。
+ *
+ * 之前设置里另有一份手填的审核人名单，与角色表并行，两边一改就不一致：
+ * 名单里有的人未必有审核权限，有审核权限的人未必在名单里。现在只留角色表这一处。
+ *
+ * 传 centerId 时按中心过滤：只负责 site01 的人不会出现在 site02 的下拉里。
  */
-export function reviewerOptions(meta: MetaState): string[] {
-  if (meta.reviewers.length) return meta.reviewers
+export function reviewerOptions(meta: MetaState, centerId?: string): string[] {
   const names = new Set<string>()
   for (const r of meta.roles) {
-    if (r.perms.includes('review') || r.perms.includes('admin')) {
-      const n = r.name || r.account
-      if (n) names.add(n)
-    }
+    if (!r.perms.includes('review') && !r.perms.includes('admin')) continue
+    if (!matchCenter(r.centerId, centerId)) continue
+    const n = r.name || r.account
+    if (n) names.add(n)
   }
   return [...names]
 }

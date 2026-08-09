@@ -51,19 +51,29 @@ describe('中心范围', () => {
 })
 
 describe('reviewerOptions', () => {
-  it('优先使用显式配置的审核人列表', () => {
+  it('只取角色表里有审核权限的人', () => {
+    const m = withRoles([
+      { account: 'a', name: '张三', centerId: '*', role: '', perms: ['review'] },
+      { account: 'b', name: '王五', centerId: '*', role: '', perms: ['view'] },
+      { account: 'c', name: '赵管理', centerId: '*', role: '', perms: ['admin'] },
+    ])
+    expect(reviewerOptions(m)).toEqual(['张三', '赵管理'])
+  })
+
+  it('传中心时只列该中心（含通配）的审核人', () => {
+    const m = withRoles([
+      { account: 'a', name: '张三', centerId: 'site01', role: '', perms: ['review'] },
+      { account: 'b', name: '李四', centerId: 'site02', role: '', perms: ['review'] },
+      { account: 'c', name: '通用审核', centerId: '*', role: '', perms: ['review'] },
+    ])
+    expect(reviewerOptions(m, 'site01')).toEqual(['张三', '通用审核'])
+  })
+
+  it('历史遗留的审核人名单不再生效（已统一由角色表决定）', () => {
     const base = withRoles([{ account: 'a', name: '张三', centerId: '*', role: '', perms: ['review'] }])
     const m = fold([
       { id: 'u1#1', ts: 1, by: 'u1', k: 'roles.set', d: { roles: base.roles } } as AnyEvent,
       { id: 'u1#2', ts: 2, by: 'u1', k: 'reviewers.set', d: { list: ['李四'] } } as AnyEvent,
-    ])
-    expect(reviewerOptions(m)).toEqual(['李四'])
-  })
-
-  it('未配置时回退到角色表里有审核权限的人', () => {
-    const m = withRoles([
-      { account: 'a', name: '张三', centerId: '*', role: '', perms: ['review'] },
-      { account: 'b', name: '王五', centerId: '*', role: '', perms: ['view'] },
     ])
     expect(reviewerOptions(m)).toEqual(['张三'])
   })

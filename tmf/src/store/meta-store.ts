@@ -21,7 +21,6 @@
  */
 
 import { createFolder, listDir, readTextFile, writeTextFile } from '../api/docsys'
-import { netPool } from '../api/pool'
 import {
   decodeJsonl,
   emptyMeta,
@@ -208,10 +207,13 @@ export class DocSysMetaStore extends MetaStore {
     const shards = items.filter((i) => i.type === 1 && i.name.endsWith('.jsonl'))
     const myShard = shardName(this.actor)
 
-    const texts = await netPool.map(shards, async (s) => ({
-      name: s.name,
-      text: (await readTextFile(this.metaPath, s.name).catch(() => null)) ?? '',
-    }))
+    // 限流在 readTextFile 内部的闸门里，这里不能再包一层（会死锁）
+    const texts = await Promise.all(
+      shards.map(async (s) => ({
+        name: s.name,
+        text: (await readTextFile(this.metaPath, s.name).catch(() => null)) ?? '',
+      })),
+    )
 
     const all: AnyEvent[] = []
     let mine: AnyEvent[] = []

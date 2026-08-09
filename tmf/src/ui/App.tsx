@@ -6,6 +6,7 @@ import {
   chooseSite,
   filter,
   getTree,
+  isPathActive,
   loggedIn,
   logout,
   meta,
@@ -140,6 +141,7 @@ const filterCounts = computed(() => {
   const c: Record<StatusFilter, number> = { all: 0, pending: 0, approved: 0, rejected: 0, missing: 0, annotated: 0 }
   if (!tree) return c
   for (const [path, node] of tree.index) {
+    if (!isPathActive(path)) continue // 未激活的目录不计入（与目录树、统计口径保持一致）
     for (const f of node.files) {
       c.all++
       c[getReview(m, path, f.name).status]++

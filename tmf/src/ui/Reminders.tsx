@@ -3,6 +3,7 @@ import { getPlaceholders, getReview } from '../domain/events'
 import { formatDate, parseSiteName, pathBasename, siteDisplayName } from '../domain/filename'
 import {
   getTree,
+  isPathActive,
   meta,
   openPath,
   selectedSite,
@@ -63,6 +64,7 @@ export function Reminders() {
   }
 
   for (const [path, node] of tree.index) {
+    if (!isPathActive(path)) continue // 「本项目不适用」的目录不该产生待办
     for (const f of node.files) {
       const r = getReview(m, path, f.name)
       if (r.status === 'rejected') {

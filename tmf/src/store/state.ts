@@ -8,7 +8,6 @@
 
 import { batch, computed, signal } from '@preact/signals'
 import { listDir } from '../api/docsys'
-import { netPool } from '../api/pool'
 import { session } from '../api/session'
 import { emptyMeta, type MetaState } from '../domain/events'
 import { fuzzyFindDir, monthKey, naturalSort, parseSiteName, projectCodeOf, siteDisplayName } from '../domain/filename'
@@ -200,12 +199,13 @@ export async function discoverProjects(): Promise<void> {
     // TMF 可能在仓库根，也可能在某个一级目录下，两种都支持
     const tmfPaths = rootDirs.filter((d) => isTMF(d.name)).map((d) => d.name)
     const level1 = rootDirs.filter((d) => !isTMF(d.name))
-    const level2 = await netPool.map(level1, (d) => listDir(d.name).catch(() => []))
+    // 限流在 listDir 内部的闸门里，这里不能再包一层（会死锁，扫描永远不返回）
+    const level2 = await Promise.all(level1.map((d) => listDir(d.name).catch(() => [])))
     level1.forEach((d, i) => {
       for (const c of level2[i] ?? []) if (c.type === 2 && isTMF(c.name)) tmfPaths.push(`${d.name}/${c.name}`)
     })
 
-    const childLists = await netPool.map(tmfPaths, (p) => listDir(p).catch(() => []))
+    const childLists = await Promise.all(tmfPaths.map((p) => listDir(p).catch(() => [])))
     const found: ProjectRef[] = []
     tmfPaths.forEach((p, i) => {
       for (const c of childLists[i] ?? []) {
@@ -476,11 +476,6 @@ export function saveActiveSiteDirs(names: string[]): void {
 export function saveRoles(roles: MetaState['roles']): void {
   emit({ k: 'roles.set', d: { roles } })
   toast('角色权限已保存', 'success')
-}
-
-export function saveReviewers(list: string[]): void {
-  emit({ k: 'reviewers.set', d: { list } })
-  toast('审核人列表已保存', 'success')
 }
 
 // ---------------------------------------------------------------------------

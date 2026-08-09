@@ -69,6 +69,7 @@ export interface MetaState {
   /** 已激活的 Site 子目录名集合；null = 从未配置过 = 全部激活 */
   activeSiteDirs: Set<string> | null
   roles: Role[]
+  /** @deprecated 审核人已统一由角色表推导，这里只为让历史事件仍能正常解析而保留 */
   reviewers: string[]
   /** 按 month 去重，最新的一次写入生效；按月份升序 */
   snapshots: Snapshot[]

@@ -8,7 +8,6 @@
  */
 
 import { listDir } from '../api/docsys'
-import { netPool } from '../api/pool'
 import { extractFileDate, extractVersion, naturalSort } from '../domain/filename'
 import type { DirNode, DocItem, FileRow, TreeIndex } from '../domain/types'
 
@@ -131,8 +130,7 @@ export class TreeStore {
     const running = this.inflight.get(relPath)
     if (running) return running
 
-    const p = netPool
-      .run(() => listDir(this.fullPath(relPath)))
+    const p = listDir(this.fullPath(relPath))
       .then((items) => {
         const node: DirNode = {
           path: relPath,
@@ -175,7 +173,8 @@ export class TreeStore {
 
       const layer = frontier
       frontier = []
-      await netPool.map(layer, async (path) => {
+      // 直接 Promise.all：限流已经由 listDir 内部的闸门做掉，这里再包一层会死锁
+      await Promise.all(layer.map(async (path) => {
         if (opts.signal?.aborted) return
         try {
           const node = await this.ensure(path, maxAge)
@@ -194,7 +193,7 @@ export class TreeStore {
           done++
           opts.onProgress?.({ done, found, current: path })
         }
-      })
+      }))
     }
   }
 

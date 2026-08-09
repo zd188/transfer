@@ -6,7 +6,6 @@ import {
   meta,
   project,
   saveActiveSiteDirs,
-  saveReviewers,
   saveRoles,
   siteDir,
   toast,
@@ -37,8 +36,6 @@ export function Settings() {
         </div>
       )}
 
-      <ReviewerSection />
-      <hr style="border:none;border-top:1px solid var(--border);margin:18px 0" />
       <RolesSection canEdit={admin} />
       <hr style="border:none;border-top:1px solid var(--border);margin:18px 0" />
 
@@ -57,35 +54,10 @@ export function Settings() {
 
 // ---------------------------------------------------------------------------
 
-function ReviewerSection() {
-  const m = meta.value
-  const text = useSignal(m.reviewers.join('\n'))
-  return (
-    <div>
-      <div class="section-title" style="font-size:14px">👥 审核人选项</div>
-      <div class="field">
-        <label>一行一个。留空时自动使用角色表里有审核权限的人。</label>
-        <textarea
-          rows={4}
-          value={text.value}
-          onInput={(e) => (text.value = (e.currentTarget as HTMLTextAreaElement).value)}
-          placeholder={'张审核\n王审核\n李审核'}
-        />
-      </div>
-      <div class="right">
-        <button
-          class="btn primary sm"
-          onClick={() => saveReviewers(text.value.split('\n').map((s) => s.trim()).filter(Boolean))}
-        >
-          💾 保存审核人
-        </button>
-      </div>
-    </div>
-  )
-}
-
-// ---------------------------------------------------------------------------
-
+/**
+ * 角色权限表 —— 审核人下拉的唯一来源。
+ * 勾了「审核」的人自动出现在对应中心的审核人候选里，不需要再单独维护一份名单。
+ */
 function RolesSection(props: { canEdit: boolean }) {
   const m = meta.value
   const rows = useSignal<Role[]>(m.roles.map((r) => ({ ...r, perms: [...r.perms] })))
