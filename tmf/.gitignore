@@ -1,9 +1,5 @@
+# 依赖包：92MB / 4500 个文件，可用 npm install 完整还原，不入库
 node_modules/
-
-# 构建产物：不入库，用 npm run build / npm run package:local 重新生成
-dist/
-本地运行包/dist/
-TMF-本地运行包.tar.gz
 
 # MxsDoc 域名属于隐私信息，绝不入库
 docsys.local.json
@@ -11,3 +7,7 @@ docsys.local.json
 
 .DS_Store
 *.log
+
+# 说明：构建产物（dist/、本地运行包/dist/、TMF-本地运行包.tar.gz）刻意入库，
+# 目的是让不装开发环境的人能直接从 GitHub 下载到可运行的成品。
+# 代价是每次重新构建都会产生新的提交差异 —— 改完代码记得跑 npm run package:local 再提交。
