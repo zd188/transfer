@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# eTMF v2 阶段 1 安装 / 升级脚本（Ubuntu）
+# eTMF v2 测试入口安装 / 升级脚本（Ubuntu）。文件名保留 phase1，阶段 2 及以后的升级也用它
 # 用法：在 etmf-v2 目录里执行   sudo bash deploy/install-phase1.sh
 #
 # 只做这些事，不碰生产：
@@ -29,7 +29,7 @@ id etmf >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/n
 
 read -r -p "测试入口监听地址 [回车=0.0.0.0；建议与生产相同，如 WireGuard 地址]: " BIND_IP
 BIND_IP="${BIND_IP:-0.0.0.0}"
-read -r -p "确认安装阶段 1 到测试端口 ${BIND_IP}:8080？输入 y 继续：" OK
+read -r -p "确认安装 / 升级 eTMF v2 到测试端口 ${BIND_IP}:8080？输入 y 继续：" OK
 [[ "$OK" == "y" || "$OK" == "Y" ]] || { echo "已取消"; exit 0; }
 
 TS="$(date +%Y%m%d-%H%M%S)"

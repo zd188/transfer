@@ -37,6 +37,7 @@ class Config:
     login_max_fail_ip: int = 30
     legacy_open_access: bool = False                      # 决定 D3：默认关闭（无角色账号看不到项目）
 
+    discover_minutes: float = 10.0                        # 定时从 MxsDoc 发现项目/中心的间隔；0 = 不定时
     max_json_bytes: int = 2 * 1024 * 1024
 
     @property
@@ -65,4 +66,5 @@ class Config:
         c.session_idle_hours = float(e.get('ETMF_SESSION_IDLE_HOURS', c.session_idle_hours))
         c.session_abs_days = float(e.get('ETMF_SESSION_ABS_DAYS', c.session_abs_days))
         c.legacy_open_access = _bool(e.get('ETMF_LEGACY_OPEN_ACCESS', '0'))
+        c.discover_minutes = float(e.get('ETMF_DISCOVER_MINUTES', c.discover_minutes))
         return c

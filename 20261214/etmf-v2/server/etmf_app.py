@@ -18,6 +18,7 @@ def main():
     cfg = Config.from_env()
     app = App(cfg)
     srv = app.make_server()
+    app.start_background()
     print('[app] eTMF %s listening on http://%s:%d db=%s mx=%s service_account=%s' % (
         APP_VERSION, cfg.listen_host, cfg.listen_port, cfg.db_path, cfg.mx_base_url,
         cfg.mx_service_user or '(未配置)'), flush=True)

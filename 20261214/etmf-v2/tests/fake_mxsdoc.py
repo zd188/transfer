@@ -87,6 +87,18 @@ class FakeMxsDoc:
                 if x['name'] == f.get('name'):
                     return {'status': 'ok', 'data': dict(x)}
             return {'status': 'fail', 'msgInfo': '文件不存在'}
+        if path == '/DocSystem/Doc/addDocRS.do':
+            parent = (f.get('path') or '/').rstrip('/') or '/'
+            name = f.get('name') or ''
+            if parent not in self.dirs:
+                return {'status': 'fail', 'msgInfo': '父目录不存在'}
+            if any(x['name'] == name for x in self.dirs[parent]):
+                return {'status': 'fail', 'msgInfo': name + ' 已存在'}
+            if str(f.get('type')) == '2':
+                self.mkdirs((parent if parent != '/' else '') + '/' + name)
+            else:
+                self.dirs[parent].append({'name': name, 'type': 1, 'id': self._id(), 'size': 0, 'remark': ''})
+            return {'status': 'ok', 'msgData': '1'}
         return {'status': 'fail', 'msgInfo': '未实现的接口 ' + path}
 
     def start(self):

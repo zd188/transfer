@@ -61,6 +61,7 @@ class Request:
         self.conn = None
         self.session = None              # 由 auth 填充：dict(account, csrf_token, is_admin, ...)
         self._body = None
+        self._access = None              # 权限计算结果（每个请求一次）
 
     def q(self, name, default=None):
         v = self.query.get(name)

@@ -147,6 +147,25 @@ class MxClient:
         return d
 
 
+    def add_dir(self, auth_code, parent, name):
+        """新建文件夹（addDocRS type=2）。成功条件与 v1.27 ensureDir 相同：status=ok 或 msgData=='1'。"""
+        r = self.post('/DocSystem/Doc/addDocRS.do',
+                      {'reposId': self.cfg.mx_repos_id, 'path': parent, 'name': name, 'type': 2,
+                       'authCode': auth_code})
+        if r.get('status') == 'ok' or str(r.get('msgData')) == '1':
+            return True
+        msg = r.get('msgInfo') or '后端拒绝创建'
+        raise MxError('auth_code' if is_auth_code_error(msg) else 'fail', msg, raw=r)
+
+
+LOCK_HINTS = ('锁定', '稍后重试', 'locked', '正在新增')
+
+
+def is_lock_msg(msg):
+    m = str(msg or '').lower()
+    return any(h.lower() in m for h in LOCK_HINTS)
+
+
 class ServiceReader:
     """只读服务账号。只提供读接口；授权码缓存，失效后自动重新登录一次。"""
 
