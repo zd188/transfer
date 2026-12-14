@@ -45,6 +45,14 @@ PATCHES = [
      "} else { if(st){st.className='us error';st.textContent='失败';} fail++; }",
      "} else { if(st){st.className='us error';st.textContent=(r.code==='exists'?'文件已存在':'失败');st.title=r.msgInfo||'';} "
      "toast(newName+'：'+(r.msgInfo||'上传失败'),'error',6000); fail++; }", 1),
+    ('打开目录时只显示最后点击的目录（v1.27 问题：先点的目录结果晚到，会覆盖后点的目录）',
+     "    try {\n        let files = await API.list(S.currentPath);\n",
+     "    const reqPath = S.currentPath;\n    try {\n        let files = await API.list(reqPath);\n"
+     "        if (S.currentPath !== reqPath) return;   // 用户已经切到别的目录\n", 1),
+    ('目录列表加载失败时，用户已切走就不再提示',
+     "    } catch(e) {\n        if (cached && cached.all) { toast('刷新文件列表失败，已显示缓存内容','warning'); }",
+     "    } catch(e) {\n        if (S.currentPath !== reqPath) return;\n"
+     "        if (cached && cached.all) { toast('刷新文件列表失败，已显示缓存内容','warning'); }", 1),
     ('页面启动交给兼容层（先恢复登录状态）',
      "\ninit();\n</script>",
      "\nwindow.__etmfInit = init;\n</script>", 1),

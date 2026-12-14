@@ -5,8 +5,10 @@
 - ServiceReader：只读服务账号（决定 D1），只暴露 list_dir / get_doc，物理上不能写。
 """
 import base64
+import http.client
 import json
 import os
+import queue
 import ssl
 import threading
 import time
@@ -65,6 +67,54 @@ def encode_password(pwd):
     return base64.b64encode(pwd.encode('utf-8')).decode('ascii')
 
 
+# 只读接口：可以复用长连接，连接被 MxsDoc 关掉时自动重试一次
+READ_PATHS = frozenset(('/DocSystem/Bussiness/getAuthCode.do', '/DocSystem/Repos/getSubDocListRS.do',
+                        '/DocSystem/Doc/getDocRS.do', '/DocSystem/Doc/getDocFileLinkRS.do'))
+_STALE_ERRORS = (http.client.RemoteDisconnected, http.client.CannotSendRequest, http.client.BadStatusLine,
+                 BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
+
+
+class _ConnPool:
+    """到 MxsDoc 的长连接池。原来每个请求都新建 TCP（https 还要重新握手），仪表盘扫几百个目录时很慢。"""
+
+    def __init__(self, base, ctx, size=16):
+        u = urlparse(base)
+        self.https = u.scheme == 'https'
+        self.host = u.hostname
+        self.port = u.port
+        self.ctx = ctx
+        self.size = size
+        self.q = queue.LifoQueue()
+
+    def new(self, timeout):
+        if self.https:
+            return http.client.HTTPSConnection(self.host, self.port, timeout=timeout, context=self.ctx)
+        return http.client.HTTPConnection(self.host, self.port, timeout=timeout)
+
+    def get(self, timeout):
+        try:
+            c = self.q.get_nowait()
+        except queue.Empty:
+            return self.new(timeout), False
+        c.timeout = timeout
+        if c.sock is not None:
+            c.sock.settimeout(timeout)
+        return c, True
+
+    def put(self, c):
+        if self.q.qsize() < self.size:
+            self.q.put(c)
+        else:
+            c.close()
+
+    def close_all(self):
+        while True:
+            try:
+                self.q.get_nowait().close()
+            except queue.Empty:
+                return
+
+
 class MxClient:
     def __init__(self, config):
         self.cfg = config
@@ -78,8 +128,9 @@ class MxClient:
                     raise urllib.error.HTTPError(newurl, code, 'redirect blocked', headers, fp)
                 return super().redirect_request(req, fp, code, msg, headers, newurl)
 
-        self.opener = urllib.request.build_opener(
-            SafeRedirect(), urllib.request.HTTPSHandler(context=_ssl_context(config.mx_insecure_tls)))
+        ctx = _ssl_context(config.mx_insecure_tls)
+        self.opener = urllib.request.build_opener(SafeRedirect(), urllib.request.HTTPSHandler(context=ctx))
+        self.pool = _ConnPool(self.base, ctx)
 
     def _allowed(self, url):
         u = urlparse(url)
@@ -94,13 +145,12 @@ class MxClient:
         if not self._allowed(url):
             raise MxError('fail', '目标地址不在白名单内')
         body, ctype = encode_multipart(fields)
-        req = urllib.request.Request(url, data=body, method='POST',
-                                     headers={'Content-Type': ctype, 'Accept': 'application/json'})
+        headers = {'Content-Type': ctype, 'Accept': 'application/json'}
+        timeout = timeout or self.cfg.mx_timeout
         try:
-            with self.opener.open(req, timeout=timeout or self.cfg.mx_timeout) as r:
-                text = r.read().decode('utf-8', 'replace')
-        except urllib.error.HTTPError as e:
-            raise MxError('network', 'MxsDoc 返回 HTTP %s' % e.code)
+            text = self._post_pooled(url, path in READ_PATHS, body, headers, timeout)
+        except MxError:
+            raise
         except Exception as e:
             raise MxError('network', '无法连接 MxsDoc：%s: %s' % (type(e).__name__, e))
         try:
@@ -110,6 +160,42 @@ class MxClient:
         if not isinstance(data, dict):
             raise MxError('fail', 'MxsDoc 返回格式异常')
         return data
+
+    def _post_pooled(self, url, readonly, body, headers, timeout):
+        """只读接口复用连接池；写接口每次用新连接（不会因为重试而重复执行）。遇到重定向交给 urllib 处理（白名单检查）。"""
+        u = urlparse(url)
+        target = u.path + ('?' + u.query if u.query else '')
+        for attempt in (0, 1):
+            if readonly:
+                conn, reused = self.pool.get(timeout)
+            else:
+                conn, reused = self.pool.new(timeout), False
+            try:
+                conn.request('POST', target, body=body, headers=headers)
+                r = conn.getresponse()
+                data = r.read()
+            except _STALE_ERRORS:
+                conn.close()
+                if reused and attempt == 0:
+                    continue                        # 池里的连接已被 MxsDoc 关闭：换新连接重试一次
+                raise
+            except Exception:
+                conn.close()
+                raise
+            if r.will_close:
+                conn.close()
+            else:
+                self.pool.put(conn)
+            if r.status in (301, 302, 303, 307, 308):
+                req = urllib.request.Request(url, data=body, method='POST', headers=headers)
+                try:
+                    with self.opener.open(req, timeout=timeout) as rr:
+                        return rr.read().decode('utf-8', 'replace')
+                except urllib.error.HTTPError as e:
+                    raise MxError('network', 'MxsDoc 返回 HTTP %s' % e.code)
+            if r.status >= 400:
+                raise MxError('network', 'MxsDoc 返回 HTTP %s' % r.status)
+            return data.decode('utf-8', 'replace')
 
     # ---- 具体接口 ----
     def get_auth_code(self, user, pwd):

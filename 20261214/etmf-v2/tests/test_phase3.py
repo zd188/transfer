@@ -114,6 +114,24 @@ class ListAndScopeTests(Phase3Base):
         r = self.row(S1, '签字页.pdf')
         self.assertEqual((r['layer'], r['site_id']), ('site', self.s1))
 
+    def test_tree_reads_whole_layer_with_scope(self):
+        cra, pm = self.login('cra'), self.login('pm')
+        site1 = P + '/' + SITE + '/site01-北京医院'
+        dirs = self.ok(cra.request('GET', '/api/fs/tree?path=' + q(site1)))['dirs']
+        self.assertIn(S1, dirs)
+        self.assertEqual([x['name'] for x in dirs[S1]], ['签字页.pdf'])
+        self.assertEqual(dirs[S1][0]['path'], S1)
+        self.assertIsNotNone(self.row(S1, '签字页.pdf'))                         # 顺带登记
+        st, _ = cra.request('GET', '/api/fs/tree?path=' + q(P + '/' + TRIAL))
+        self.assertEqual(st, 403)                                                  # CRA 不能读项目层
+        st, _ = cra.request('GET', '/api/fs/tree?path=' + q(P + '/' + SITE + '/site02-上海医院'))
+        self.assertEqual(st, 403)                                                  # 不负责的中心
+        st, _ = pm.request('GET', '/api/fs/tree?path=' + q(P))
+        self.assertEqual(st, 400)                                                  # 只能按层读
+        dirs = self.ok(pm.request('GET', '/api/fs/tree?path=' + q(P + '/' + TRIAL)))['dirs']
+        self.assertIn(TDIR, dirs)
+        self.assertNotIn(S1, dirs)
+
     def test_no_role_sees_nothing(self):
         c = self.login('other')
         self.assertEqual(self.ls(c, ROOT), [])
@@ -336,6 +354,33 @@ class StateCompatTests(Phase3Base):
         st, _ = other.request('PUT', '/api/state/etmf_audit', {'value': '[]'})
         self.assertEqual(st, 403)
         self.ok(cra.request('POST', '/api/state/seed', {'items': [{'key': 'etmf_projects', 'value': '[]'}]}))
+
+
+class MxConnectionPoolTests(Phase3Base):
+    def test_reads_reuse_connections_and_survive_stale_ones(self):
+        svc = self.app.service
+        svc.list_dir(TDIR)                                   # 预热（含服务账号登录）
+        before = self.mx.connections
+        for _ in range(20):
+            svc.list_dir(TDIR)
+        self.assertLessEqual(self.mx.connections - before, 1, '只读请求应复用长连接')
+        # MxsDoc 把空闲连接关掉了：下一次请求自动换新连接重试，不报错
+        for sock in list(self.mx.open_socks):
+            try:
+                sock.shutdown(2)
+            except OSError:
+                pass
+        self.assertEqual([x['name'] for x in svc.list_dir(TDIR)][:1], ['方案v1.pdf'])
+
+    def test_writes_use_fresh_connection(self):
+        pm = self.login('pm')
+        self.ls(pm, TDIR)
+        before = self.mx.connections
+        self.ok(pm.request('POST', '/api/fs/rename', {'path': TDIR, 'name': '方案v1.pdf', 'new_name': '方案v1-改名.pdf'}))
+        self.ok(pm.request('POST', '/api/fs/rename', {'path': TDIR, 'name': '方案v1-改名.pdf', 'new_name': '方案v1.pdf'}))
+        # 两次重命名各用一条新连接（加上列目录可能复用旧连接）
+        self.assertGreaterEqual(self.mx.connections - before, 2)
+        self.assertIn('方案v1.pdf', self.mx.names(TDIR))
 
 
 class FrontendBuildTests(unittest.TestCase):

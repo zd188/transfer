@@ -146,6 +146,7 @@ class App:
         # ---------- 文件（阶段 3） ----------
         F = self.files
         r.add('GET', '/api/fs/list')(F.list)
+        r.add('GET', '/api/fs/tree')(F.tree)
         r.add('GET', '/api/fs/info')(F.info)
         r.add('GET', '/api/fs/download')(F.download)
         r.add('POST', '/api/fs/upload')(F.upload)

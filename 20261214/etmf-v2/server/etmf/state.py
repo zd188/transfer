@@ -19,7 +19,8 @@ COMPAT_PREFIXES = ('etmf_compliance_presets_v1', 'etmf_delete_requests_v1', 'etm
                    'etmf_closed_placeholder_v1:', 'etmf_audit')
 SYNTH_PREFIXES = ('etmf_projects', 'etmf_site_rows', 'etmf_roles_trial', 'etmf_roles_site', 'etmf_admins',
                   'etmf_admin', 'etmf_remark_')
-FS_KINDS = ('upload', 'replace', 'delete', 'rename', 'sync')
+# 只通知真正的文件操作；扫描时顺带登记新发现的文件（sync）不通知，否则每个人打开目录都会让所有页面重扫一遍
+FS_KINDS = ('upload', 'replace', 'delete', 'rename')
 MAX_VALUE = 2 * 1024 * 1024
 
 

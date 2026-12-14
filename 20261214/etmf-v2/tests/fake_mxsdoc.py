@@ -30,6 +30,8 @@ class FakeMxsDoc:
         self.calls = []                 # (path, fields)
         self.blobs = {}                 # 文件 id -> 内容（测试用）
         self.downloads = 0
+        self.connections = 0            # 收到的 TCP 连接数（测试连接复用）
+        self.open_socks = []
         self.fail_next = {}             # 接口路径 -> 次数（返回 status=fail）
         self.next_id = 1000
         self.lock = threading.Lock()
@@ -157,6 +159,13 @@ class FakeMxsDoc:
         fake = self
 
         class H(BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'          # 和真实 MxsDoc（Tomcat）一样支持长连接
+
+            def setup(self):
+                super().setup()
+                fake.connections += 1
+                fake.open_socks.append(self.connection)
+
             def log_message(self, *a):
                 pass
 

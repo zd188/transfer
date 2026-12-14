@@ -14,6 +14,7 @@ import shutil
 import tempfile
 import threading
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
 from .authz import ROLES
@@ -161,7 +162,58 @@ class Files:
         if loc.in_project and loc.kind != 'root':
             self._sync_dir(req, loc, items)
             self._inject(req.conn, path, items)
+        for x in items:
+            x['path'] = path                         # 统一为规范化的所在目录（下载/删除/审批都按它定位）
         return items
+
+    TREE_MAX_DIRS = 3000
+    TREE_MAX_DEPTH = 4
+    TREE_WORKERS = 8
+
+    def tree(self, req):
+        """一次读取一整层（项目层文件夹，或某个中心文件夹）下所有目录的列表。
+        页面扫描目录树 / 仪表盘时原来每个目录发一个请求（一个项目几百个），现在每层一个请求，
+        服务端用连接池并行读取 MxsDoc。返回 {dirs: {目录路径: [条目...]}}；读不到的目录不出现在结果里。"""
+        acc = self.app.access(req)
+        base = norm_dir(req.q('path'))
+        loc = self._loc(req, base)
+        require_view(acc, loc)
+        if loc.kind not in ('trial', 'site'):
+            raise bad_request('只能读取项目层文件夹或中心文件夹')
+        svc = self._svc()
+        auth = None if svc else req.session['mx_auth_code']
+
+        def one(p):
+            try:
+                return svc.list_dir(p) if svc else self.app.mx.list_dir(auth, p)
+            except MxError as e:
+                if e.kind in ('network', 'auth_code', 'auth'):
+                    raise
+                return None                              # 目录不存在等：页面会对这个目录单独再读一次
+
+        out, level, depth = {}, [base], 0
+        try:
+            with ThreadPoolExecutor(self.TREE_WORKERS) as ex:
+                while level and depth <= self.TREE_MAX_DEPTH and len(out) < self.TREE_MAX_DIRS:
+                    nxt = []
+                    for p, items in zip(level, ex.map(one, level)):
+                        if items is None:
+                            continue
+                        out[p] = items
+                        nxt.extend(join(p, x['name']) for x in items if x.get('type') == 2 and x.get('name'))
+                    level, depth = nxt[:self.TREE_MAX_DIRS - len(out)], depth + 1
+        except MxError as e:
+            raise self._mx_error(e, '读取目录失败')
+        conn = req.conn
+        for p, items in out.items():
+            l = classify(conn, self.cfg.root_path, p)
+            if any(x.get('type') != 2 for x in items) or conn.execute(
+                    "SELECT 1 FROM files WHERE dir_path=? AND deleted_at IS NULL LIMIT 1", (p,)).fetchone():
+                self._sync_dir(req, l, items)
+                self._inject(conn, p, items)
+            for x in items:
+                x['path'] = p
+        return {'dirs': out}
 
     def _filter(self, conn, acc, loc, items):
         if acc.is_admin:

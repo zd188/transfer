@@ -169,8 +169,12 @@ var origLogout = window.logout;
 window.logout = async function(){
     try { await call('POST', '/api/auth/logout', {}, {noReauth:true}); } catch(e){}
     ME = null; CSRF = ''; IS_ADMIN = false;
+    // 先停掉后台同步，否则正在进行的同步会把刚清掉的数据又写回来
+    try { clearInterval(SharedState._pullTimer); } catch(e){}
+    SharedState.enabled = false;
+    SharedState._available = false;
+    try { origLogout(); } catch(e){}
     Compat.clearShared();
-    origLogout();
     location.reload();
 };
 window.isAdmin = function(){ return !!(IS_ADMIN && S.cfg.userName); };
@@ -273,11 +277,121 @@ Meta.save = async function(docId, m){
     return true;
 };
 
+/* ---------------- 目录扫描：每层一个请求 ----------------
+ * v1.27 扫目录树 / 仪表盘时每个目录发一个请求（一个项目几百个）。这里改为：第一次读到某一层
+ * （项目层文件夹或某个中心文件夹）里的目录时，向服务端一次要整层的列表，放进扫描缓存；
+ * 整层接口没有返回的目录，再按原来的方式单独读。 */
+var origScanList = Scan.list.bind(Scan);
+var treeLoads = {};
+function layerBase(path){
+    var root = String(S.cfg.rootPath || '').replace(/\/+$/,'');
+    var p = String(path || '').replace(/\/+$/,'');
+    if (!root || p.indexOf(root + '/') !== 0) return null;
+    var segs = p.slice(root.length + 1).split('/');
+    if (segs.length >= 2 && segs[1] === TRIAL_FOLDER) return root + '/' + segs[0] + '/' + TRIAL_FOLDER;
+    if (segs.length >= 3 && segs[1] === SITE_FOLDER) return root + '/' + segs.slice(0, 3).join('/');
+    return null;
+}
+function loadTree(base, gen){
+    var key = base + '\u0000' + gen;
+    if (!treeLoads[key]){
+        treeLoads[key] = call('GET', '/api/fs/tree?' + qs({path:base})).then(function(r){
+            if (!r.ok || !r.data || !r.data.dirs) return false;
+            Object.keys(r.data.dirs).forEach(function(p){
+                var arr = (r.data.dirs[p] || []).map(function(x){ return fixItem(x, p); });
+                Scan.cache.set(p, {all:arr, dirs:arr.filter(function(x){ return x.type === 2; }),
+                                   files:arr.filter(function(x){ return x.type !== 2; }), gen:gen});
+            });
+            return true;
+        }, function(){ return false; });
+        // 只保留最近的几次，避免内存一直涨
+        var keys = Object.keys(treeLoads);
+        if (keys.length > 50) keys.slice(0, keys.length - 50).forEach(function(k){ delete treeLoads[k]; });
+    }
+    return treeLoads[key];
+}
+Scan.list = async function(path, force){
+    var base = layerBase(path);
+    if (!base) return origScanList(path, force);
+    var hit = this.cache.get(path);
+    if (!force && hit) return hit;
+    if (force && hit && hit.gen === this.gen) return hit;
+    var gen = this.gen;
+    await loadTree(base, gen);
+    hit = this.cache.get(path);
+    if (hit && hit.gen === gen) return hit;
+    return origScanList(path, force);
+};
+
+/* ---------------- 目录树状态圆点 ----------------
+ * v1.27 的问题：收到别人审批的通知时，只改了目录的汇总计数（status），没改这个目录“直属文件”的计数
+ * （statusDirect）；随后刷新文件列表时按旧的直属计数再算一次差值，同一次驳回被加了两遍（1 个文件显示 2）。
+ * 这里和“自己审批”（bumpScanStatusByPath）一样，同时修正这两个计数。 */
+window.shiftScanStatus = function(dirPath, fromStatus, toStatus){
+    if (!dirPath) return false;
+    var norm = function(x){ return String(x||'').replace(/\\/g,'/').replace(/\/+$/,''); };
+    var dir = norm(dirPath);
+    var from = fromStatus ? normStatusKey(fromStatus) : null;
+    var to = toStatus ? normStatusKey(toStatus) : null;
+    if (from && to && from === to) return false;
+    var changed = false;
+    Object.keys(S.scanMap || {}).forEach(function(k){
+        var sc = S.scanMap[k]; if (!sc || !sc.stats) return;
+        var touched = false;
+        Object.keys(sc.stats).forEach(function(p){
+            var np = norm(p);
+            if (dir !== np && dir.indexOf(np + '/') !== 0) return;
+            var node = sc.stats[p]; if (!node || !node.status) return;
+            var targets = [node.status];
+            if (np === dir && node.statusDirect) targets.push(node.statusDirect);
+            targets.forEach(function(t){
+                if (from && t[from] > 0) t[from]--;
+                if (to) t[to] = (t[to] || 0) + 1;
+            });
+            touched = true;
+        });
+        if (touched){ changed = true; Scan.save(k, sc); }
+    });
+    if (changed) refreshScanDots();
+    return changed;
+};
+
+/* 目录树重画（例如扫描完成时）会把用户已展开的分类全部收起，这里重画后恢复展开状态和当前选中项 */
+var origRenderTree = window.renderTree;
+window.renderTree = function(){
+    var tc = document.getElementById('treeContainer');
+    var open = [];
+    var label = function(it){ var l = it && it.querySelector('.tree-label'); return l ? l.textContent.trim() : ''; };
+    if (tc) tc.querySelectorAll('.tree-children.expanded').forEach(function(ch){
+        var k = label(ch.previousElementSibling); if (k) open.push(k);
+    });
+    var r = origRenderTree.apply(this, arguments);
+    tc = document.getElementById('treeContainer');
+    if (tc){
+        if (open.length) tc.querySelectorAll('.tree-children').forEach(function(ch){
+            var it = ch.previousElementSibling;
+            if (open.indexOf(label(it)) >= 0 && !ch.classList.contains('expanded')){
+                ch.classList.add('expanded');
+                var tg = it.querySelector('.tree-toggle'); if (tg) tg.textContent = '\u25BC';
+            }
+        });
+        if (S.currentCat2) tc.querySelectorAll('.tree-item[data-cat2]').forEach(function(it){
+            var on = it.getAttribute('data-cat1') === S.currentCat1 && it.getAttribute('data-cat2') === S.currentCat2 &&
+                     (it.getAttribute('data-cat3') || null) === (S.currentCat3 || null);
+            if (on) it.classList.add('active');
+        });
+    }
+    return r;
+};
+
 /* ---------------- 启动 ---------------- */
 async function start(){
     await window.__etmfInit();
     var me = await call('GET', '/api/auth/me', null, {noReauth:true});
-    if (!me.ok) return;                                   // 未登录：停在登录页
+    if (!me.ok){                                          // 未登录：清掉上一个人留下的本机数据，停在登录页
+        Compat.clearShared();
+        return;
+    }
     await Compat.afterAuth(me.data);
     hideLoginPage();
     updateConnDisp();
