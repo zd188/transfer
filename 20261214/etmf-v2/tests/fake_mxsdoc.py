@@ -28,6 +28,7 @@ class FakeMxsDoc:
         self.codes = {}                 # authCode -> account
         self.dirs = {'/': []}           # 目录路径 -> [ {name,type,id,size,remark} ]
         self.calls = []                 # (path, fields)
+        self.blobs = {}                 # 文件 id -> 内容（测试用）
         self.fail_next = {}             # 接口路径 -> 次数（返回 status=fail）
         self.next_id = 1000
         self.lock = threading.Lock()
@@ -99,6 +100,39 @@ class FakeMxsDoc:
             else:
                 self.dirs[parent].append({'name': name, 'type': 1, 'id': self._id(), 'size': 0, 'remark': ''})
             return {'status': 'ok', 'msgData': '1'}
+        if path == '/DocSystem/Doc/uploadDocRS.do':
+            d = (f.get('path') or '/').rstrip('/') or '/'
+            if d not in self.dirs:
+                return {'status': 'fail', 'msgInfo': '目录不存在'}
+            up = f.get('uploadFile') or {}
+            data = up.get('data', b'') if isinstance(up, dict) else b''
+            name = f.get('name') or up.get('filename')
+            old = next((x for x in self.dirs[d] if x['name'] == name and x['type'] == 1), None)
+            if old:
+                old.update(size=len(data), latestEditTime=old.get('latestEditTime', 0) + 1)
+                self.blobs[old['id']] = data
+                return {'status': 'ok', 'data': {'docId': old['id'], 'name': name}}
+            item = {'name': name, 'type': 1, 'id': self._id(), 'size': len(data), 'latestEditTime': 1}
+            self.blobs[item['id']] = data
+            item['docId'] = item['id']
+            self.dirs[d].append(item)
+            return {'status': 'ok', 'data': {'docId': item['id'], 'name': name}}
+        if path in ('/DocSystem/Doc/deleteDocRS.do', '/DocSystem/Doc/renameDoc.do', '/DocSystem/Doc/getDocFileLinkRS.do'):
+            d = (f.get('path') or '/').rstrip('/') or '/'
+            item = next((x for x in self.dirs.get(d, []) if x['name'] == f.get('name')), None)
+            if not item:
+                return {'status': 'fail', 'msgInfo': '文件不存在'}
+            if path.endswith('deleteDocRS.do'):
+                self.dirs[d].remove(item)
+                if item['type'] == 2:
+                    full = (d if d != '/' else '') + '/' + item['name']
+                    for k in [k for k in self.dirs if k == full or k.startswith(full + '/')]:
+                        del self.dirs[k]
+                return {'status': 'ok'}
+            if path.endswith('renameDoc.do'):
+                item['name'] = f.get('dstName')
+                return {'status': 'ok'}
+            return {'status': 'ok', 'data': '/DocSystem/Doc/downloadDoc/fake/%s' % item['id']}
         return {'status': 'fail', 'msgInfo': '未实现的接口 ' + path}
 
     def start(self):
