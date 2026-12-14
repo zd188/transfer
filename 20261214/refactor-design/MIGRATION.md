@@ -1,5 +1,7 @@
 # eTMF 数据迁移方案（含 dry-run、校验、回滚）
 
+> ⚠ **已作废（2026-12-14，决定 D10）**：用户决定不迁移旧数据，新系统全新开始。本文件只保留作设计记录；切换与回滚以 `IMPLEMENTATION_PLAN.md` 为准。
+
 配套：`ARCHITECTURE.md`、`schema.sql`、`IMPLEMENTATION_PLAN.md`
 
 ## 0. 原则（对应需求 §6.2）
