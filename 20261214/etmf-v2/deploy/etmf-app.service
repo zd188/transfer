@@ -1,0 +1,25 @@
+[Unit]
+Description=eTMF app service v2 (API + MxsDoc gateway + scanner, SQLite)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=etmf
+Group=etmf
+WorkingDirectory=/opt/etmf/app/server
+Environment=PYTHONUNBUFFERED=1
+# 配置（含只读服务账号密码），权限 600，只有 root 能读；由 systemd 读取后传给进程
+EnvironmentFile=/etc/etmf/etmf.env
+ExecStart=/usr/bin/python3 /opt/etmf/app/server/etmf_app.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/etmf/data /opt/etmf/backup
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

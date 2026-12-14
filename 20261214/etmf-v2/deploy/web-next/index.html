@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>eTMF v2 · 阶段 1 测试页</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body{font-family:-apple-system,"Microsoft YaHei",sans-serif;background:#f5f7fa;color:#1f2937;margin:0}
+  .wrap{max-width:760px;margin:40px auto;padding:0 16px}
+  .banner{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:8px;padding:10px 14px;font-size:13px;line-height:1.7;margin-bottom:16px}
+  .card{background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:20px;margin-bottom:16px}
+  h1{font-size:20px;margin:0 0 6px} h2{font-size:15px;margin:0 0 12px}
+  label{display:block;font-size:13px;margin:10px 0 4px;color:#374151}
+  input[type=text],input[type=password]{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:14px}
+  button{padding:8px 16px;border-radius:6px;border:1px solid #d1d5db;background:#fff;cursor:pointer;font-size:13px;margin:10px 8px 0 0}
+  button.primary{background:#2563eb;border-color:#2563eb;color:#fff}
+  pre{background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;font-size:12px;overflow:auto;white-space:pre-wrap;word-break:break-all}
+  .ok{color:#15803d;font-weight:600} .bad{color:#b91c1c;font-weight:600}
+  ul{font-size:13px;line-height:1.9;padding-left:20px}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="banner"><b>这是阶段 1 的测试页，不是正式界面。</b>用来验证新服务的登录、会话和安全措施。正式界面在后续阶段替换上来；生产系统（原地址）不受影响。</div>
+
+  <div class="card" id="loginCard">
+    <h1>登录测试</h1>
+    <form id="loginForm">
+      <label>MxsDoc 账号</label><input type="text" id="acc" autocomplete="username">
+      <label>密码</label><input type="password" id="pwd" autocomplete="current-password">
+      <button class="primary" type="submit">登录</button>
+    </form>
+    <div id="loginMsg" style="margin-top:10px;font-size:13px"></div>
+  </div>
+
+  <div class="card hidden" id="userCard">
+    <h2>当前会话</h2>
+    <pre id="me"></pre>
+    <button onclick="loadBootstrap()">读取 /api/bootstrap</button>
+    <button onclick="fsHealth()" id="fsBtn" class="hidden">检查 MxsDoc 服务账号（管理员）</button>
+    <button onclick="logout()">退出登录</button>
+    <pre id="out" class="hidden"></pre>
+  </div>
+
+  <div class="card">
+    <h2>自检（验收清单）</h2>
+    <ul id="checks"></ul>
+    <button onclick="runChecks()">重新自检</button>
+  </div>
+</div>
+<script>
+let CSRF = '';
+const $ = id => document.getElementById(id);
+
+async function api(method, path, body){
+  const opt = {method, headers:{'Accept':'application/json'}, credentials:'same-origin'};
+  if (body !== undefined){ opt.headers['Content-Type']='application/json'; opt.body=JSON.stringify(body); }
+  if (method !== 'GET' && CSRF) opt.headers['X-CSRF-Token'] = CSRF;
+  const r = await fetch(path, opt);
+  let data = null; try { data = await r.json(); } catch(e) {}
+  return {status:r.status, data};
+}
+
+function showUser(d){
+  CSRF = d.csrf_token;
+  $('loginCard').classList.add('hidden');
+  $('userCard').classList.remove('hidden');
+  $('me').textContent = JSON.stringify({account:d.account, display_name:d.display_name, is_admin:d.is_admin}, null, 1);
+  $('fsBtn').classList.toggle('hidden', !d.is_admin);
+}
+
+$('loginForm').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  $('loginMsg').textContent = '登录中…';
+  const r = await api('POST', '/api/auth/login', {account:$('acc').value, password:$('pwd').value});
+  $('pwd').value = '';
+  if (r.status === 200){ $('loginMsg').textContent=''; showUser(r.data.data); runChecks(); }
+  else $('loginMsg').innerHTML = '<span class="bad">登录失败（HTTP '+r.status+'）：'+((r.data&&r.data.error&&r.data.error.message)||'')+'</span>';
+});
+
+async function loadBootstrap(){ const r = await api('GET','/api/bootstrap'); show(r); }
+async function fsHealth(){ $('out').classList.remove('hidden'); $('out').textContent='检查中…'; show(await api('GET','/api/fs/health')); }
+async function logout(){ await api('POST','/api/auth/logout',{}); CSRF=''; location.reload(); }
+function show(r){ $('out').classList.remove('hidden'); $('out').textContent = 'HTTP '+r.status+'\n'+JSON.stringify(r.data, null, 1); }
+
+async function runChecks(){
+  const items = [];
+  const add = (ok, text) => items.push('<li><span class="'+(ok?'ok':'bad')+'">'+(ok?'✓':'✗')+'</span> '+text+'</li>');
+  const ls = Object.keys(localStorage), ss = Object.keys(sessionStorage);
+  const dump = ls.map(k=>k+'='+localStorage.getItem(k)).join('\n') + ss.map(k=>k+'='+sessionStorage.getItem(k)).join('\n');
+  add(!/pwd|password|authCode/i.test(dump), '浏览器本地存储（localStorage / sessionStorage）里没有密码或 MxsDoc 授权码');
+  add(!/etmf_sid/.test(document.cookie), '会话 Cookie 是 HttpOnly：页面脚本读不到（document.cookie 里看不到 etmf_sid）');
+  const me = await api('GET','/api/auth/me');
+  add(me.status===200 || me.status===401, '会话接口可用（当前 '+(me.status===200?'已登录':'未登录')+'）');
+  if (me.status===200 && !CSRF) showUser(me.data.data);
+  const noCsrf = await fetch('/api/auth/logout', {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:'{}'});
+  add(noCsrf.status===401 || noCsrf.status===403, '不带安全令牌的写请求被拒绝（HTTP '+noCsrf.status+'）');
+  const h = await api('GET','/api/health');
+  add(h.status===200, '服务健康：'+(h.data&&h.data.data?('版本 '+h.data.data.version+'，数据库版本 '+h.data.data.schema_version):'失败'));
+  $('checks').innerHTML = items.join('');
+}
+runChecks();
+</script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+[Unit]
+Description=eTMF v2 database online backup
+
+[Service]
+Type=oneshot
+User=etmf
+Group=etmf
+ExecStart=/usr/bin/python3 /opt/etmf/app/tools/etmf_backup.py --src /opt/etmf/data/etmf2.db --dir /opt/etmf/backup --prefix etmf2 --keep-days 14
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/etmf/backup
+ReadOnlyPaths=/opt/etmf/data

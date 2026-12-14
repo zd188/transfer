@@ -1,0 +1,120 @@
+"""假 MxsDoc（标准库实现），供自动化测试使用。
+
+实现 v1.27 用到的接口子集，内存文件系统，可注入失败。后续阶段逐步扩充（上传/删除/重命名等）。
+"""
+import email.parser
+import email.policy
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+
+def parse_multipart(ctype, body):
+    msg = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(
+        b'Content-Type: ' + ctype.encode() + b'\r\n\r\n' + body)
+    out = {}
+    for part in msg.iter_parts():
+        name = part.get_param('name', header='content-disposition')
+        payload = part.get_payload(decode=True) or b''
+        fn = part.get_filename()
+        out[name] = {'filename': fn, 'data': payload} if fn else payload.decode('utf-8')
+    return out
+
+
+class FakeMxsDoc:
+    def __init__(self):
+        self.users = {}                 # account -> password（明文，测试用）
+        self.codes = {}                 # authCode -> account
+        self.dirs = {'/': []}           # 目录路径 -> [ {name,type,id,size,remark} ]
+        self.calls = []                 # (path, fields)
+        self.fail_next = {}             # 接口路径 -> 次数（返回 status=fail）
+        self.next_id = 1000
+        self.lock = threading.Lock()
+        self.server = None
+
+    # ---- 测试辅助 ----
+    def add_user(self, account, password):
+        self.users[account] = password
+
+    def mkdirs(self, path):
+        parts = [p for p in path.split('/') if p]
+        cur = ''
+        for p in parts:
+            parent = cur or '/'
+            cur = cur + '/' + p
+            self.dirs.setdefault(parent, [])
+            if not any(x['name'] == p and x['type'] == 2 for x in self.dirs[parent]):
+                self.dirs[parent].append({'name': p, 'type': 2, 'id': self._id()})
+            self.dirs.setdefault(cur, [])
+
+    def add_file(self, dir_path, name, size=100, remark=''):
+        self.mkdirs(dir_path)
+        self.dirs[dir_path].append({'name': name, 'type': 1, 'id': self._id(), 'size': size, 'remark': remark})
+
+    def _id(self):
+        self.next_id += 1
+        return self.next_id
+
+    # ---- 接口实现 ----
+    def handle(self, path, f):
+        self.calls.append((path, {k: v for k, v in f.items() if k not in ('pwd',)}))
+        if self.fail_next.get(path):
+            self.fail_next[path] -= 1
+            return {'status': 'fail', 'msgInfo': '模拟失败'}
+        if path == '/DocSystem/Bussiness/getAuthCode.do':
+            import base64
+            acc = f.get('userName', '')
+            try:
+                pwd = base64.b64decode(f.get('pwd', '')).decode('utf-8')
+            except Exception:
+                pwd = None
+            if acc in self.users and self.users[acc] == pwd:
+                code = 'code-%s-%d' % (acc, self._id())
+                self.codes[code] = acc
+                return {'status': 'ok', 'data': code}
+            return {'status': 'fail', 'msgInfo': '用户名或密码错误'}
+        if f.get('authCode') not in self.codes:
+            return {'status': 'fail', 'msgInfo': '授权码无效'}
+        if path == '/DocSystem/Repos/getSubDocListRS.do':
+            p = (f.get('path') or '/').rstrip('/') or '/'
+            if p not in self.dirs:
+                return {'status': 'fail', 'msgInfo': '目录不存在'}
+            return {'status': 'ok', 'data': [dict(x) for x in self.dirs[p]]}
+        if path == '/DocSystem/Doc/getDocRS.do':
+            p = (f.get('path') or '/').rstrip('/') or '/'
+            for x in self.dirs.get(p, []):
+                if x['name'] == f.get('name'):
+                    return {'status': 'ok', 'data': dict(x)}
+            return {'status': 'fail', 'msgInfo': '文件不存在'}
+        return {'status': 'fail', 'msgInfo': '未实现的接口 ' + path}
+
+    def start(self):
+        fake = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                n = int(self.headers.get('Content-Length') or 0)
+                body = self.rfile.read(n)
+                fields = parse_multipart(self.headers.get('Content-Type', ''), body)
+                with fake.lock:
+                    res = fake.handle(urlsplit(self.path).path, fields)
+                data = json.dumps(res, ensure_ascii=False).encode('utf-8')
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), H)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        return 'http://127.0.0.1:%d' % self.server.server_address[1]
+
+    def stop(self):
+        if self.server:
+            self.server.shutdown()
+            self.server.server_close()
