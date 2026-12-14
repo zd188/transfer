@@ -157,6 +157,90 @@ class MxClient:
         msg = r.get('msgInfo') or '后端拒绝创建'
         raise MxError('auth_code' if is_auth_code_error(msg) else 'fail', msg, raw=r)
 
+    def _ok_or_raise(self, r, default_msg):
+        if r.get('status') == 'ok':
+            return r
+        msg = r.get('msgInfo') or default_msg
+        raise MxError('auth_code' if is_auth_code_error(msg) else 'fail', msg, raw=r)
+
+    def upload(self, auth_code, dir_path, name, fileobj, size, commit_msg=''):
+        """上传（uploadDocRS）。fileobj 流式读取，不整份放进内存。同名时 MxsDoc 覆盖原文件（替换）。
+        返回 MxsDoc 的 data（可能含 docId / id）。"""
+        url = self.url('/DocSystem/Doc/uploadDocRS.do')
+        b = '----etmf' + uuid.uuid4().hex
+        fields = {'authCode': auth_code, 'reposId': self.cfg.mx_repos_id, 'path': dir_path, 'name': name,
+                  'size': size, 'type': 1}
+        if commit_msg:
+            fields['commitMsg'] = commit_msg
+        head = b''.join(('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (b, k, v)).encode('utf-8')
+                        for k, v in fields.items())
+        fn = name.replace('"', '_').replace('\r', '').replace('\n', '')
+        head += ('--%s\r\nContent-Disposition: form-data; name="uploadFile"; filename="%s"\r\n'
+                 'Content-Type: application/octet-stream\r\n\r\n' % (b, fn)).encode('utf-8')
+        tail = ('\r\n--%s--\r\n' % b).encode('utf-8')
+
+        def body():
+            yield head
+            while True:
+                chunk = fileobj.read(256 * 1024)
+                if not chunk:
+                    break
+                yield chunk
+            yield tail
+
+        req = urllib.request.Request(url, data=body(), method='POST', headers={
+            'Content-Type': 'multipart/form-data; boundary=' + b, 'Accept': 'application/json',
+            'Content-Length': str(len(head) + size + len(tail))})
+        try:
+            with self.opener.open(req, timeout=max(self.cfg.mx_timeout, 600)) as r:
+                text = r.read().decode('utf-8', 'replace')
+        except urllib.error.HTTPError as e:
+            raise MxError('network', 'MxsDoc 返回 HTTP %s' % e.code)
+        except Exception as e:
+            raise MxError('network', '上传到 MxsDoc 失败：%s: %s' % (type(e).__name__, e))
+        try:
+            data = json.loads(text)
+        except ValueError:
+            raise MxError('fail', 'MxsDoc 返回了非 JSON 内容：' + text[:200])
+        self._ok_or_raise(data, '上传失败')
+        return data.get('data') if isinstance(data.get('data'), dict) else {}
+
+    def delete(self, auth_code, dir_path, name, is_dir=False):
+        p = dir_path if dir_path.endswith('/') else dir_path + '/'
+        self._ok_or_raise(self.post('/DocSystem/Doc/deleteDocRS.do', {
+            'reposId': self.cfg.mx_repos_id, 'path': p, 'name': name, 'type': 2 if is_dir else 1,
+            'authCode': auth_code}), '删除失败')
+
+    def rename(self, auth_code, dir_path, name, new_name, is_dir=False):
+        p = dir_path if dir_path.endswith('/') else dir_path + '/'
+        self._ok_or_raise(self.post('/DocSystem/Doc/renameDoc.do', {
+            'reposId': self.cfg.mx_repos_id, 'path': p, 'name': name, 'dstName': new_name,
+            'type': 2 if is_dir else 1, 'commitMsg': '重命名: %s -> %s' % (name, new_name),
+            'authCode': auth_code}), '重命名失败')
+
+    def file_link(self, auth_code, dir_path, name):
+        """getDocFileLinkRS：返回 /DocSystem/... 相对链接（用户确认可重复使用）。"""
+        p = dir_path if dir_path.endswith('/') else dir_path + '/'
+        r = self._ok_or_raise(self.post('/DocSystem/Doc/getDocFileLinkRS.do', {
+            'reposId': self.cfg.mx_repos_id, 'path': p, 'name': name, 'urlStyle': 'REST',
+            'authCode': auth_code}), '获取下载链接失败')
+        link = r.get('data')
+        if not isinstance(link, str) or not link:
+            raise MxError('fail', '获取下载链接失败')
+        return link
+
+    def open_link(self, link):
+        """打开下载链接，返回 HTTP 响应对象（调用方负责 close）。只允许白名单主机的 /DocSystem/ 路径。"""
+        url = link if link.startswith('http') else self.url(link if link.startswith('/') else '/' + link)
+        if not self._allowed(url):
+            raise MxError('fail', '下载地址不在白名单内')
+        try:
+            return self.opener.open(urllib.request.Request(url, method='GET'), timeout=max(self.cfg.mx_timeout, 600))
+        except urllib.error.HTTPError as e:
+            raise MxError('network', 'MxsDoc 下载返回 HTTP %s' % e.code)
+        except Exception as e:
+            raise MxError('network', '从 MxsDoc 下载失败：%s: %s' % (type(e).__name__, e))
+
 
 LOCK_HINTS = ('锁定', '稍后重试', 'locked', '正在新增')
 
@@ -204,3 +288,6 @@ class ServiceReader:
 
     def get_doc(self, dir_path, name):
         return self._call(self._client.get_doc, dir_path, name)
+
+    def file_link(self, dir_path, name):
+        return self._call(self._client.file_link, dir_path, name)

@@ -29,6 +29,7 @@ class FakeMxsDoc:
         self.dirs = {'/': []}           # 目录路径 -> [ {name,type,id,size,remark} ]
         self.calls = []                 # (path, fields)
         self.blobs = {}                 # 文件 id -> 内容（测试用）
+        self.downloads = 0
         self.fail_next = {}             # 接口路径 -> 次数（返回 status=fail）
         self.next_id = 1000
         self.lock = threading.Lock()
@@ -49,9 +50,19 @@ class FakeMxsDoc:
                 self.dirs[parent].append({'name': p, 'type': 2, 'id': self._id()})
             self.dirs.setdefault(cur, [])
 
-    def add_file(self, dir_path, name, size=100, remark=''):
+    def add_file(self, dir_path, name, data=b'x' * 100, remark='', file_id=None):
         self.mkdirs(dir_path)
-        self.dirs[dir_path].append({'name': name, 'type': 1, 'id': self._id(), 'size': size, 'remark': remark})
+        fid = file_id or self._id()
+        self.dirs[dir_path].append({'name': name, 'type': 1, 'id': fid, 'size': len(data), 'remark': remark,
+                                    'latestEditTime': 1})
+        self.blobs[fid] = data
+        return fid
+
+    def remove(self, dir_path, name):
+        self.dirs[dir_path] = [x for x in self.dirs[dir_path] if x['name'] != name]
+
+    def names(self, dir_path):
+        return sorted(x['name'] for x in self.dirs.get(dir_path, []))
 
     def _id(self):
         self.next_id += 1
@@ -81,7 +92,14 @@ class FakeMxsDoc:
             p = (f.get('path') or '/').rstrip('/') or '/'
             if p not in self.dirs:
                 return {'status': 'fail', 'msgInfo': '目录不存在'}
-            return {'status': 'ok', 'data': [dict(x) for x in self.dirs[p]]}
+            out = []
+            for x in self.dirs[p]:
+                d = {k: v for k, v in x.items() if k != 'remark' or v}
+                d.setdefault('docId', x['id'])
+                d['path'] = p
+                d.pop('id', None)                         # 真实 MxsDoc 列表里没有 id 字段，只有 docId
+                out.append(d)
+            return {'status': 'ok', 'data': out}
         if path == '/DocSystem/Doc/getDocRS.do':
             p = (f.get('path') or '/').rstrip('/') or '/'
             for x in self.dirs.get(p, []):
@@ -141,6 +159,27 @@ class FakeMxsDoc:
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
                 pass
+
+            def do_GET(self):
+                path = urlsplit(self.path).path
+                prefix = '/DocSystem/Doc/downloadDoc/fake/'
+                data = None
+                if path.startswith(prefix):
+                    try:
+                        data = fake.blobs.get(int(path[len(prefix):]))
+                    except ValueError:
+                        data = None
+                if data is None:
+                    self.send_response(404)
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
+                    return
+                fake.downloads += 1
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/octet-stream')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
 
             def do_POST(self):
                 n = int(self.headers.get('Content-Length') or 0)

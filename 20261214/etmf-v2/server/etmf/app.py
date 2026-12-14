@@ -9,24 +9,28 @@ from .authz import PERMISSION_KEYS, PERMISSION_LABELS, ROLES, compute_access, de
 from .config import Config
 from .db import Database, SCHEMA_VERSION
 from .http import Router, Server, make_handler, not_found
+from .files import Files
 from .projects import Projects, get_project, list_sites
 from .roles import Roles
+from .state import State
 from .mxsdoc import MxClient, MxError, ServiceReader
 from .util import now_iso
 
-APP_VERSION = '2.0.0-phase2'
+APP_VERSION = '2.0.0-phase3'
 
 
 class App:
     def __init__(self, config: Config, mx=None):
         self.config = config
         self.db = Database(config.db_path)
-        self.db.init_schema()
+        self.db.init_schema(config.backup_dir)
         self.mx = mx or MxClient(config)
         self.service = ServiceReader(self.mx, config.mx_service_user, config.mx_service_password)
         self.auth = Auth(self)
         self.projects = Projects(self)
         self.roles = Roles(self)
+        self.files = Files(self)
+        self.state = State(self)
         self.router = Router()
         self._routes()
 
@@ -138,6 +142,24 @@ class App:
         r.add('DELETE', '/api/admin/site-roles/{rid}', admin=True)(R.delete_site_role)
         r.add('GET', '/api/admin/admins', admin=True)(R.get_admins)
         r.add('PUT', '/api/admin/admins', admin=True)(R.put_admins)
+
+        # ---------- 文件（阶段 3） ----------
+        F = self.files
+        r.add('GET', '/api/fs/list')(F.list)
+        r.add('GET', '/api/fs/info')(F.info)
+        r.add('GET', '/api/fs/download')(F.download)
+        r.add('POST', '/api/fs/upload')(F.upload)
+        r.add('POST', '/api/fs/delete')(F.delete)
+        r.add('POST', '/api/fs/rename')(F.rename)
+        r.add('POST', '/api/fs/mkdir', admin=True)(F.mkdir)
+        r.add('POST', '/api/fs/meta')(F.save_meta)
+
+        # ---------- v1.27 共享状态兼容接口（过渡期） ----------
+        S = self.state
+        r.add('GET', '/api/state')(S.get)
+        r.add('POST', '/api/state/seed')(S.seed)
+        r.add('PUT', '/api/state/{key}')(S.put)
+        r.add('DELETE', '/api/state/{key}')(S.delete)
 
         @r.add('GET', '/api/admin/users', admin=True)
         def users(req):

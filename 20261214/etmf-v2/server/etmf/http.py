@@ -36,12 +36,16 @@ def not_found(msg='资源不存在'):
 
 
 class Response:
-    def __init__(self, data=None, status=200, headers=None, raw=None, content_type=None):
+    def __init__(self, data=None, status=200, headers=None, raw=None, content_type=None, stream=None, length=None,
+                 on_close=None):
         self.data = data
         self.status = status
         self.headers = list(headers or [])
         self.raw = raw                    # 非 JSON 响应体（bytes）
         self.content_type = content_type
+        self.stream = stream              # 流式响应体：可迭代的 bytes 块（下载用）
+        self.length = length              # 流式响应的总长度；未知时发送后关闭连接
+        self.on_close = on_close          # 流式发送结束（成功或失败）后调用，用于关闭上游连接
 
     def set_cookie(self, value):
         self.headers.append(('Set-Cookie', value))
@@ -54,7 +58,7 @@ class Request:
         self.app = app
         self.method = handler.command
         parts = urlsplit(handler.path)
-        self.path = unquote(parts.path)
+        self.path = parts.path            # 原始路径：路由按原始路径匹配，参数再解码（key 里可能有 %2F）
         self.query = parse_qs(parts.query, keep_blank_values=True)
         self.headers = handler.headers
         self.params = {}
@@ -103,6 +107,30 @@ class Request:
             raise ApiError(413, 'too_large', '请求体过大')
         self._body = self.h.rfile.read(n) if n else b''
         return self._body
+
+    def save_body_to(self, fileobj, limit, chunk=256 * 1024):
+        """把请求体流式写入 fileobj（上传用），返回字节数。超过 limit → 413。"""
+        if (self.headers.get('Transfer-Encoding') or '').lower() == 'chunked':
+            raise ApiError(411, 'length_required', '请求必须带 Content-Length')
+        try:
+            n = int(self.headers.get('Content-Length') or '0')
+        except ValueError:
+            raise bad_request('Content-Length 无效')
+        if n < 0:
+            raise bad_request('Content-Length 无效')
+        if n > limit:
+            raise ApiError(413, 'too_large', '文件超过上传上限（%d MB）' % (limit // 1024 // 1024))
+        left = n
+        while left > 0:
+            b = self.h.rfile.read(min(chunk, left))
+            if not b:
+                self._body = b''
+                self.h.close_connection = True
+                raise bad_request('上传中断，请重试', code='incomplete')
+            fileobj.write(b)
+            left -= len(b)
+        self._body = b''
+        return n
 
     def json(self):
         raw = self.body(self.app.config.max_json_bytes)
@@ -169,6 +197,8 @@ def make_handler(app):
             sys.stdout.flush()
 
         def _send(self, resp):
+            if resp.stream is not None:
+                return self._send_stream(resp)
             if resp.raw is not None:
                 body = resp.raw
                 ctype = resp.content_type or 'application/octet-stream'
@@ -185,6 +215,35 @@ def make_handler(app):
             self.end_headers()
             if self.command != 'HEAD':
                 self.wfile.write(body)
+
+        def _send_stream(self, resp):
+            try:
+                self.send_response(resp.status)
+                self.send_header('Content-Type', resp.content_type or 'application/octet-stream')
+                if resp.length is not None:
+                    self.send_header('Content-Length', str(resp.length))
+                else:
+                    self.send_header('Connection', 'close')
+                    self.close_connection = True
+                for k, v in SECURITY_HEADERS:
+                    self.send_header(k, v)
+                for k, v in resp.headers:
+                    self.send_header(k, v)
+                self.end_headers()
+                if self.command != 'HEAD':
+                    try:
+                        for chunk in resp.stream:
+                            if chunk:
+                                self.wfile.write(chunk)
+                    except Exception as e:      # 响应头已发出，只能断开连接让浏览器知道下载不完整
+                        self.close_connection = True
+                        sys.stdout.write('[app] 流式响应中断：%s\n' % e)
+            finally:
+                if resp.on_close:
+                    try:
+                        resp.on_close()
+                    except Exception:
+                        pass
 
         def _dispatch(self):
             req = Request(self, app)

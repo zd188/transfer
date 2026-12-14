@@ -86,6 +86,7 @@ class AppTestCase(unittest.TestCase):
         cfg.admin_users = [ADMIN]
         cfg.mx_service_user = SERVICE
         cfg.mx_service_password = 'svc-pw'
+        cfg.backup_dir = os.path.join(cls.tmp, 'backup')
         for k, v in cls.config_overrides.items():
             setattr(cfg, k, v)
         cls.cfg = cfg

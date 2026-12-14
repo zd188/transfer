@@ -13,7 +13,8 @@ from contextlib import contextmanager
 from .util import dumps, now_iso
 
 SCHEMA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'schema.sql')
-SCHEMA_VERSION = '1'
+SCHEMA_VERSION = '2'
+MIGRATIONS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'migrations')
 GLOBAL_PROJECT = '_global'
 
 
@@ -71,7 +72,9 @@ class Database:
         conn.execute('PRAGMA busy_timeout=10000')
         return conn
 
-    def init_schema(self):
+    def init_schema(self, backup_dir=None):
+        """新库：执行 schema.sql（版本 1），再依次执行 migrations/000N_*.sql 升到最新。
+        旧库：升级前先在线备份一份到 backup_dir，再在一个事务里执行缺少的升级脚本。"""
         d = os.path.dirname(os.path.abspath(self.path))
         os.makedirs(d, exist_ok=True)
         with self.write_lock:
@@ -79,14 +82,49 @@ class Database:
             try:
                 has = conn.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_meta'").fetchone()
-                if not has:
+                fresh = not has
+                if fresh:
                     with open(SCHEMA_FILE, encoding='utf-8') as f:
                         conn.executescript(f.read())
-                ver = conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0]
-                if ver != SCHEMA_VERSION:
-                    raise RuntimeError('数据库版本 %s 与程序版本 %s 不一致，请先运行升级脚本' % (ver, SCHEMA_VERSION))
+                ver = int(conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0])
+                target = int(SCHEMA_VERSION)
+                if ver > target:
+                    raise RuntimeError('数据库版本 %d 比程序版本 %d 新，请安装新版程序' % (ver, target))
+                if ver < target:
+                    if not fresh:
+                        self._backup_before_upgrade(conn, ver, backup_dir)
+                    for n in range(ver + 1, target + 1):
+                        names = [x for x in os.listdir(MIGRATIONS_DIR) if x.startswith('%04d_' % n) and x.endswith('.sql')]
+                        if len(names) != 1:
+                            raise RuntimeError('缺少数据库升级脚本 %04d' % n)
+                        with open(os.path.join(MIGRATIONS_DIR, names[0]), encoding='utf-8') as f:
+                            sql = f.read()
+                        conn.execute('BEGIN IMMEDIATE')
+                        try:
+                            for stmt in _split_sql(sql):
+                                conn.execute(stmt)
+                            conn.execute("UPDATE schema_meta SET value=? WHERE key='schema_version'", (str(n),))
+                            conn.execute('COMMIT')
+                        except BaseException:
+                            conn.execute('ROLLBACK')
+                            raise
+                        if not fresh:
+                            print('[db] 数据库已升级到版本 %d（%s）' % (n, names[0]), flush=True)
             finally:
                 conn.close()
+
+    def _backup_before_upgrade(self, conn, ver, backup_dir):
+        import sqlite3 as _sq
+        import time as _t
+        bdir = backup_dir or os.path.dirname(os.path.abspath(self.path))
+        os.makedirs(bdir, exist_ok=True)
+        dst = os.path.join(bdir, 'etmf2-before-upgrade-v%d-%s.db' % (ver, _t.strftime('%Y%m%d-%H%M%S')))
+        out = _sq.connect(dst)
+        try:
+            conn.backup(out)
+        finally:
+            out.close()
+        print('[db] 升级前已备份：%s' % dst, flush=True)
 
     @contextmanager
     def session(self):
@@ -114,3 +152,19 @@ class Database:
                     fn(tx.seqs)
                 except Exception:
                     pass
+
+
+def _split_sql(sql):
+    """按分号拆分语句（升级脚本里不写触发器以外的复杂语句；触发器整体用 sqlite3.complete_statement 判断）。"""
+    out, buf = [], ''
+    for line in sql.splitlines(keepends=True):
+        if line.strip().startswith('--') and not buf.strip():
+            continue
+        buf += line
+        if sqlite3.complete_statement(buf):
+            if buf.strip():
+                out.append(buf.strip())
+            buf = ''
+    if buf.strip():
+        out.append(buf.strip())
+    return out
