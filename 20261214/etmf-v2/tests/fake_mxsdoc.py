@@ -6,6 +6,7 @@ import email.parser
 import email.policy
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -32,6 +33,10 @@ class FakeMxsDoc:
         self.downloads = 0
         self.connections = 0            # 收到的 TCP 连接数（测试连接复用）
         self.open_socks = []
+        self.delay = 0.0                # 每个接口请求的模拟延迟（秒）
+        self.active = self.max_active = 0
+        self.call_counts = {}           # 接口路径 -> 调用次数
+        self.stat_lock = threading.Lock()
         self.fail_next = {}             # 接口路径 -> 次数（返回 status=fail）
         self.next_id = 1000
         self.lock = threading.Lock()
@@ -194,6 +199,17 @@ class FakeMxsDoc:
                 n = int(self.headers.get('Content-Length') or 0)
                 body = self.rfile.read(n)
                 fields = parse_multipart(self.headers.get('Content-Type', ''), body)
+                path = urlsplit(self.path).path
+                with fake.stat_lock:
+                    fake.active += 1
+                    fake.max_active = max(fake.max_active, fake.active)
+                    fake.call_counts[path] = fake.call_counts.get(path, 0) + 1
+                try:
+                    if fake.delay:
+                        time.sleep(fake.delay)          # 模拟网络延迟（测并发上限）
+                finally:
+                    with fake.stat_lock:
+                        fake.active -= 1
                 with fake.lock:
                     res = fake.handle(urlsplit(self.path).path, fields)
                 data = json.dumps(res, ensure_ascii=False).encode('utf-8')

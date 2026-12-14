@@ -383,6 +383,67 @@ class MxConnectionPoolTests(Phase3Base):
         self.assertIn('方案v1.pdf', self.mx.names(TDIR))
 
 
+class MxProtectionTests(Phase3Base):
+    """保护 MxsDoc：同一目录缓存期内只读一次；所有人加起来同时最多 N 个请求。"""
+    LIST_CACHE_SECONDS = 30
+    LIST = '/DocSystem/Repos/getSubDocListRS.do'
+
+    def n_list(self):
+        return self.mx.call_counts.get(self.LIST, 0)
+
+    def test_same_dir_read_once_and_fresh_after_etmf_write(self):
+        pm = self.login('pm')
+        d = P + '/' + TRIAL + '/04 管理当局批件'
+        self.mx.mkdirs(d); self.mx.dirs.setdefault(d, [])
+        self.ls(pm, d)
+        n = self.n_list()
+        for _ in range(5):
+            self.ls(pm, d)
+        self.assertEqual(self.n_list(), n, '缓存期内重复读同一目录不应再访问 MxsDoc')
+        # 通过 eTMF 上传后立刻能看到（缓存被作废）
+        self.ok(self.upload(pm, d, '批件.pdf', b'x'))
+        self.assertIn('批件.pdf', [x['name'] for x in self.ls(pm, d)])
+        # 有人直接在 MxsDoc 网页上放了同名文件：列表可能还是缓存，但上传前的同名检查读实时结果
+        self.mx.add_file(d, '网页上传.pdf', b'y')
+        st, p = self.upload(pm, d, '网页上传.pdf', b'z')
+        self.assertEqual((st, p['error']['code']), (409, 'exists'))
+
+    def test_concurrent_reads_share_one_request(self):
+        from concurrent.futures import ThreadPoolExecutor
+        svc = self.app.service
+        d = P + '/' + TRIAL + '/05 项目管理'
+        self.mx.mkdirs(d); self.mx.dirs.setdefault(d, [])
+        svc.list_dir(TDIR)                                   # 预热登录
+        self.mx.delay = 0.3
+        try:
+            n = self.n_list()
+            with ThreadPoolExecutor(10) as ex:
+                res = list(ex.map(lambda _: svc.list_dir(d), range(10)))
+            self.assertEqual(self.n_list() - n, 1, '10 人同时读同一目录只访问 MxsDoc 一次')
+            self.assertTrue(all(r == [] for r in res))
+        finally:
+            self.mx.delay = 0
+
+    def test_global_concurrency_limit(self):
+        from concurrent.futures import ThreadPoolExecutor
+        svc = self.app.service
+        dirs = []
+        for i in range(30):
+            d = '%s/%s/zz-并发测试-%02d' % (P, TRIAL, i)
+            self.mx.mkdirs(d); self.mx.dirs.setdefault(d, []); dirs.append(d)
+        svc.list_dir(TDIR)
+        self.mx.delay = 0.1
+        self.mx.max_active = 0
+        try:
+            with ThreadPoolExecutor(30) as ex:
+                list(ex.map(lambda d: svc.list_dir(d, fresh=True), dirs))
+        finally:
+            self.mx.delay = 0
+        limit = self.app.mx.max_concurrency
+        self.assertLessEqual(self.mx.max_active, limit)
+        self.assertGreaterEqual(self.mx.max_active, 2)       # 确实是并行的，只是有上限
+
+
 class FrontendBuildTests(unittest.TestCase):
     def test_patches_apply(self):
         import subprocess, sys

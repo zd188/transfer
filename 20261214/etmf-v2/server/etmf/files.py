@@ -128,11 +128,11 @@ class Files:
         """读操作用服务账号；未配置时退回用当前用户的授权码（不推荐，只为兼容）。"""
         return self.app.service if self.app.service.configured else None
 
-    def _list_remote(self, req, path):
+    def _list_remote(self, req, path, fresh=False):
         try:
             svc = self._svc()
             if svc:
-                return svc.list_dir(path)
+                return svc.list_dir(path, fresh=fresh)
             return self.app.mx.list_dir(req.session['mx_auth_code'], path)
         except MxError as e:
             raise self._mx_error(e, '读取目录失败')
@@ -143,6 +143,12 @@ class Files:
         if e.kind == 'network':
             return ApiError(502, 'mx_unavailable', '%s：%s' % (what, e.message))
         return ApiError(422, 'mx_fail', '%s：%s' % (what, e.message))
+
+    def _changed(self, dir_path, sub=None):
+        """eTMF 改动了 MxsDoc 上的目录：作废读目录缓存（sub=被删除/改名的子文件夹，连同其下所有目录）。"""
+        self.app.service.invalidate(dir_path)
+        if sub:
+            self.app.service.invalidate(join(dir_path, sub), recursive=True)
 
     def _live(self, conn, dir_path, name):
         return conn.execute("SELECT * FROM files WHERE dir_path=? AND name=? AND deleted_at IS NULL",
@@ -440,7 +446,7 @@ class Files:
             with open(tmp, 'wb') as f:
                 size = req.save_body_to(f, limit)
             # 同名判断以 MxsDoc 实时目录为准（决定 D11）
-            remote = {x.get('name'): x for x in self._list_remote(req, path) if x.get('type') != 2}
+            remote = {x.get('name'): x for x in self._list_remote(req, path, fresh=True) if x.get('type') != 2}
             if mode == 'new' and name in remote:
                 self._op_state(req, op, 'mx_failed', '同名文件已存在')
                 raise exists_error(name)
@@ -452,10 +458,12 @@ class Files:
                 with open(tmp, 'rb') as f:
                     data = self.app.mx.upload(req.session['mx_auth_code'], path, name, f, size, commit)
             except MxError as e:
+                self._changed(path)
                 self._op_state(req, op, 'mx_failed', e.message)
                 raise self._mx_error(e, '上传失败')
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
+        self._changed(path)
         doc = str(data.get('docId') or data.get('id') or '')
         if not doc:
             try:
@@ -559,8 +567,10 @@ class Files:
         try:
             self.app.mx.delete(req.session['mx_auth_code'], path, name, is_dir)
         except MxError as e:
+            self._changed(path, name if is_dir else None)
             self._op_state(req, op, 'mx_failed', e.message)
             raise self._mx_error(e, '删除失败')
+        self._changed(path, name if is_dir else None)
         reason = (b.get('reason') or '')[:500]
         now = now_iso()
         with self.app.db.write(conn, account) as tx:
@@ -602,7 +612,7 @@ class Files:
             acc.require_perm(loc.project_id, 'replace')
         if new_name == name:
             return {'renamed': False}
-        remote = {x.get('name') for x in self._list_remote(req, path)}
+        remote = {x.get('name') for x in self._list_remote(req, path, fresh=True)}
         if name not in remote:
             raise not_found('「%s」在服务器上已不存在，请刷新列表' % name)
         if new_name in remote:
@@ -614,8 +624,10 @@ class Files:
         try:
             self.app.mx.rename(req.session['mx_auth_code'], path, name, new_name, is_dir)
         except MxError as e:
+            self._changed(path, name if is_dir else None)
             self._op_state(req, op, 'mx_failed', e.message)
             raise self._mx_error(e, '重命名失败')
+        self._changed(path, name if is_dir else None)
         now = now_iso()
         with self.app.db.write(conn, account) as tx:
             role = role_label(tx.conn, account, loc.project_id, acc.is_admin)
@@ -649,7 +661,9 @@ class Files:
         try:
             self.app.mx.add_dir(req.session['mx_auth_code'], path, name)
         except MxError as e:
+            self._changed(path)
             raise self._mx_error(e, '新建文件夹失败')
+        self._changed(path)
         with self.app.db.write(req.conn, req.session['account']) as tx:
             tx.audit('mkdir', '新建文件夹：%s' % join(path, name), ip=req.client_ip)
         return {'created': True}
@@ -673,7 +687,7 @@ class Files:
         r = self._live(conn, path, name)
         if r is None:
             # 列表还没对账过（例如直接打开了文件），先对账一次
-            self._sync_dir(req, loc, self._list_remote(req, path))
+            self._sync_dir(req, loc, self._list_remote(req, path, fresh=True))
             r = self._live(conn, path, name)
             if r is None:
                 raise not_found('文件「%s」在服务器上已不存在，请刷新列表' % name)

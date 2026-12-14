@@ -94,18 +94,18 @@ class Projects:
         svc = self.app.service
         root = self.cfg.root_path
         snap = {}
-        for x in svc.list_dir(root):
+        for x in svc.list_dir(root, fresh=True):
             if x.get('type') != 2 or not x.get('name'):
                 continue
             name = x['name']
             proj_path = root.rstrip('/') + '/' + name
             entry = {'has_trial': False, 'has_site_folder': False, 'sites': [], 'error': None}
             try:
-                names = {c.get('name') for c in svc.list_dir(proj_path) if c.get('type') == 2}
+                names = {c.get('name') for c in svc.list_dir(proj_path, fresh=True) if c.get('type') == 2}
                 entry['has_trial'] = structure.TRIAL_FOLDER in names
                 entry['has_site_folder'] = structure.SITE_FOLDER in names
                 if entry['has_site_folder']:
-                    entry['sites'] = sorted(c['name'] for c in svc.list_dir(proj_path + '/' + structure.SITE_FOLDER)
+                    entry['sites'] = sorted(c['name'] for c in svc.list_dir(proj_path + '/' + structure.SITE_FOLDER, fresh=True)
                                             if c.get('type') == 2 and c.get('name'))
             except MxError as e:
                 entry['error'] = e.message
@@ -206,6 +206,9 @@ class Projects:
             if e.kind == 'auth_code':
                 raise ApiError(401, 'mx_reauth', 'MxsDoc 登录已过期，请重新登录 eTMF 后再试')
             raise ApiError(502, 'mx_unavailable', '在 MxsDoc 建目录失败：' + e.message)
+        finally:
+            # 新建了目录：作废目录缓存，列表和“发现”马上能看到
+            self.app.service.invalidate(self.app.config.root_path, recursive=True)
 
     def create_project(self, req):
         b = req.json()

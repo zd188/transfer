@@ -87,6 +87,7 @@ class AppTestCase(unittest.TestCase):
         cfg.mx_service_user = SERVICE
         cfg.mx_service_password = 'svc-pw'
         cfg.backup_dir = os.path.join(cls.tmp, 'backup')
+        cfg.mx_list_cache_seconds = getattr(cls, 'LIST_CACHE_SECONDS', 0)   # 大多数测试关掉目录缓存，直接看到 MxsDoc 的变化
         for k, v in cls.config_overrides.items():
             setattr(cfg, k, v)
         cls.cfg = cfg

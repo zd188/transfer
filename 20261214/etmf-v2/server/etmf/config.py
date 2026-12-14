@@ -22,6 +22,8 @@ class Config:
     mx_repos_id: str = '1'
     root_path: str = '/文件管理系统-eTMF'
     mx_timeout: float = 30.0
+    mx_max_concurrency: int = 8                           # 所有人加起来同时访问 MxsDoc 的请求上限
+    mx_list_cache_seconds: float = 30.0                   # 同一目录多长时间内只读一次 MxsDoc；0 = 不缓存
     mx_insecure_tls: bool = False
     # 只读服务账号：只用于列目录 / 读文件信息（扫描）。密码只放在 /etc/etmf/etmf.env。
     mx_service_user: str = ''
@@ -60,6 +62,8 @@ class Config:
         c.mx_repos_id = e.get('ETMF_MX_REPOS_ID', c.mx_repos_id)
         c.root_path = e.get('ETMF_ROOT_PATH', c.root_path)
         c.mx_timeout = float(e.get('ETMF_MX_TIMEOUT', c.mx_timeout))
+        c.mx_max_concurrency = max(1, int(e.get('ETMF_MX_MAX_CONCURRENCY', c.mx_max_concurrency)))
+        c.mx_list_cache_seconds = max(0.0, float(e.get('ETMF_MX_LIST_CACHE_SECONDS', c.mx_list_cache_seconds)))
         c.mx_insecure_tls = _bool(e.get('ETMF_MX_INSECURE_TLS', '0'))
         c.mx_service_user = e.get('ETMF_MX_SERVICE_USER', '').strip().lower()
         c.mx_service_password = e.get('ETMF_MX_SERVICE_PASSWORD', '')

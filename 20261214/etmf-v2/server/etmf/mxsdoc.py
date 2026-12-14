@@ -131,6 +131,10 @@ class MxClient:
         ctx = _ssl_context(config.mx_insecure_tls)
         self.opener = urllib.request.build_opener(SafeRedirect(), urllib.request.HTTPSHandler(context=ctx))
         self.pool = _ConnPool(self.base, ctx)
+        # 保护 MxsDoc：所有人、所有接口加起来同时最多 N 个请求，多出来的排队等待
+        self.max_concurrency = int(getattr(config, 'mx_max_concurrency', 8) or 8)
+        self.gate = threading.BoundedSemaphore(self.max_concurrency)
+        self.stats = {'calls': 0, 'waited': 0}
 
     def _allowed(self, url):
         u = urlparse(url)
@@ -148,7 +152,15 @@ class MxClient:
         headers = {'Content-Type': ctype, 'Accept': 'application/json'}
         timeout = timeout or self.cfg.mx_timeout
         try:
-            text = self._post_pooled(url, path in READ_PATHS, body, headers, timeout)
+            if not self.gate.acquire(blocking=False):
+                self.stats['waited'] += 1
+                if not self.gate.acquire(timeout=timeout):
+                    raise MxError('network', 'MxsDoc 繁忙（排队超时），请稍后重试')
+            try:
+                self.stats['calls'] += 1
+                text = self._post_pooled(url, path in READ_PATHS, body, headers, timeout)
+            finally:
+                self.gate.release()
         except MxError:
             raise
         except Exception as e:
@@ -346,6 +358,10 @@ class ServiceReader:
         self._code = None
         self._lock = threading.Lock()
         self.last_login_at = None
+        self.cache_seconds = float(getattr(client.cfg, 'mx_list_cache_seconds', 30.0) or 0)
+        self._cache = {}               # 目录 → (时间, 条目)
+        self._inflight = {}            # 目录 → 正在读取（同一目录同时只读一次）
+        self._cache_lock = threading.Lock()
 
     @property
     def configured(self):
@@ -369,8 +385,54 @@ class ServiceReader:
             # 授权码过期：重新登录后重试一次
             return fn(self._auth(refresh=True), *args)
 
-    def list_dir(self, path):
-        return self._call(self._client.list_dir, path)
+    def list_dir(self, path, fresh=False):
+        """读目录。同一目录在缓存时间内只真正读一次 MxsDoc（多人同时打开仪表盘时只读一次）；
+        fresh=True 跳过缓存（上传前判断同名等必须看实时结果的地方）。返回副本，调用方可以随意修改。"""
+        ttl = self.cache_seconds
+        if ttl <= 0:
+            return self._call(self._client.list_dir, path)
+        now = time.monotonic()
+        with self._cache_lock:
+            hit = self._cache.get(path)
+            if not fresh and hit and now - hit[0] < ttl:
+                return [dict(x) for x in hit[1]]
+            flight = self._inflight.get(path)
+            if flight is None or fresh:
+                flight = self._inflight[path] = {'event': threading.Event(), 'owner': True}
+                mine = True
+            else:
+                mine = False
+        if not mine:
+            # 别人正在读同一个目录：等他读完直接用结果
+            flight['event'].wait(self._client.cfg.mx_timeout + 5)
+            with self._cache_lock:
+                hit = self._cache.get(path)
+                if hit and time.monotonic() - hit[0] < ttl:
+                    return [dict(x) for x in hit[1]]
+            return self._call(self._client.list_dir, path)
+        try:
+            items = self._call(self._client.list_dir, path)
+            with self._cache_lock:
+                self._cache[path] = (time.monotonic(), [dict(x) for x in items])
+                if len(self._cache) > 20000:
+                    cutoff = time.monotonic() - ttl
+                    for k in [k for k, v in self._cache.items() if v[0] < cutoff]:
+                        del self._cache[k]
+            return items
+        finally:
+            with self._cache_lock:
+                if self._inflight.get(path) is flight:
+                    del self._inflight[path]
+            flight['event'].set()
+
+    def invalidate(self, path, recursive=False):
+        """目录内容被 eTMF 改动后（上传、删除、重命名、建目录）立即作废缓存。"""
+        p = path.rstrip('/') or '/'
+        with self._cache_lock:
+            for k in list(self._cache):
+                kk = k.rstrip('/') or '/'
+                if kk == p or (recursive and kk.startswith(p + '/')):
+                    del self._cache[k]
 
     def get_doc(self, dir_path, name):
         return self._call(self._client.get_doc, dir_path, name)
