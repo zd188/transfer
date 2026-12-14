@@ -70,7 +70,8 @@ class State:
                 visible_sites[s['id']] = s
                 cra = [r['account'] for r in conn.execute(
                     "SELECT account FROM site_roles WHERE site_id=? AND status='active' ORDER BY account", (s['id'],))]
-                sites.append({'id': s['id'], 'name': s['dir_name'], 'code': s['code'], 'cra': '、'.join(cra)})
+                # 与 v1.27 一致：中心只有 id / name（文件夹名）/ cra；带 code 会让仪表盘显示成「site01 · site01-医院」
+                sites.append({'id': s['id'], 'name': s['dir_name'], 'cra': '、'.join(cra)})
                 rows.append({'projId': p['id'], 'code': s['code'], 'name': s['name'], 'rawName': s['dir_name'],
                              'cra': '、'.join(cra)})
             projects.append({'id': p['id'], 'code': p['code'], 'name': p['dir_name'], 'pname': p['pname'],
