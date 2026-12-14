@@ -1,0 +1,28 @@
+[Unit]
+Description=eTMF shared state service (SQLite)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=etmf
+Group=etmf
+WorkingDirectory=/opt/etmf/state
+Environment=PYTHONUNBUFFERED=1
+Environment=STATE_LISTEN_HOST=127.0.0.1
+Environment=STATE_LISTEN_PORT=8788
+Environment=STATE_DB_PATH=/opt/etmf/data/etmf.db
+Environment=STATE_MAX_BYTES=16777216
+Environment=ETMF_ADMIN_USERS=zhangdie@tgrx.local
+Environment=STATE_CORS_ORIGIN=*
+ExecStart=/usr/bin/python3 /opt/etmf/state/etmf_state_server.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/etmf
+
+[Install]
+WantedBy=multi-user.target

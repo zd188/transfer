@@ -1,0 +1,29 @@
+[Unit]
+Description=eTMF server-side CORS proxy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=etmf
+Group=etmf
+WorkingDirectory=/opt/etmf/proxy
+Environment=PYTHONUNBUFFERED=1
+Environment=LISTEN_HOST=127.0.0.1
+Environment=LISTEN_PORT=8787
+Environment=ALLOWED_TARGET_HOSTS=db0.tjrbiosciences.com
+Environment=ALLOWED_TARGET_PATH_PREFIXES=/DocSystem/
+Environment=PROXY_TIMEOUT=300
+Environment=MAX_BODY_BYTES=314572800
+Environment=CORS_ORIGIN=*
+ExecStart=/usr/bin/python3 /opt/etmf/proxy/etmf_proxy_server.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/etmf
+
+[Install]
+WantedBy=multi-user.target
