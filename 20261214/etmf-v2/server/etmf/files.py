@@ -252,6 +252,7 @@ class Files:
             r = by_name.get(x.get('name')) if x.get('type') != 2 else None
             if r is not None:
                 x['etmfFileId'] = r['id']
+                x['etmfRv'] = r['row_version']           # 没有元数据的文件审批时也要带版本号
                 if r['id'] in metas:
                     x['remark'] = encode_meta(metas[r['id']])
 
@@ -272,6 +273,7 @@ class Files:
         r = self._live(req.conn, path, name)
         if r is not None:
             d['etmfFileId'] = r['id']
+            d['etmfRv'] = r['row_version']
             if meaningful(r):
                 d['remark'] = encode_meta(build_metas(req.conn, [r])[r['id']])
         return d

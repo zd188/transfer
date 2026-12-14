@@ -12,7 +12,7 @@ set -euo pipefail
 if [[ "${EUID}" -ne 0 ]]; then echo "请用 sudo 运行：sudo bash deploy/install-phase1.sh"; exit 1; fi
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 for f in server/etmf_app.py server/etmf/schema.sql tools/etmf_backup.py deploy/etmf-app.service \
-         deploy/nginx-etmf-test.conf deploy/etmf.env.example deploy/web-next/index.html; do
+         deploy/nginx-etmf-test.conf deploy/etmf.env.example deploy/web-next/index.html deploy/web-next/admin.html; do
     [[ -f "$SRC/$f" ]] || { echo "找不到 $SRC/$f，请在 etmf-v2 目录里运行"; exit 1; }
 done
 
@@ -41,6 +41,7 @@ mkdir -p /opt/etmf/app
 cp -a "$SRC/server" "$SRC/tools" /opt/etmf/app/
 find /opt/etmf/app -name '__pycache__' -prune -exec rm -rf {} +
 install -m 0644 "$SRC/deploy/web-next/index.html" /opt/etmf/web-next/index.html
+install -m 0644 "$SRC/deploy/web-next/admin.html" /opt/etmf/web-next/admin.html
 chown -R root:root /opt/etmf/app /opt/etmf/web-next
 chmod -R a+rX /opt/etmf/app /opt/etmf/web-next
 chown etmf:etmf /opt/etmf/data /opt/etmf/backup

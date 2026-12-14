@@ -185,6 +185,20 @@ class UploadApproveTests(Phase3Base):
         st, _ = self.upload(cra, S1, '没有这个.pdf', b'x', mode='replace')
         self.assertEqual(st, 404)
 
+    def test_approve_scanned_file_without_meta(self):
+        # 扫描发现、没有元数据的文件：页面用列表里的 etmfRv 作为版本号审批
+        pm = self.login('pm')
+        d = P + '/' + TRIAL + '/03 研究者手册'
+        self.mx.add_file(d, 'IB.pdf', b'ib')
+        item = self.ls(pm, d)[0]
+        self.assertIsNone(item.get('remark'))
+        st, p = pm.request('POST', '/api/fs/meta', {'path': d, 'name': 'IB.pdf', 'meta': {'status': 'approved'}})
+        self.assertEqual(st, 409)                                                  # 不带版本号不行
+        out = self.ok(pm.request('POST', '/api/fs/meta', {'path': d, 'name': 'IB.pdf',
+                                                          'meta': {'status': 'approved', '_rv': item['etmfRv']}}))
+        self.assertEqual(out['meta']['status'], 'approved')
+        self.assertIsNotNone(self.ls(pm, d)[0].get('remark'))                     # 审批后有了元数据
+
     def test_upload_permissions(self):
         cra = self.login('cra')
         st, _ = self.upload(cra, TDIR, 'x.pdf', b'x')
@@ -322,6 +336,23 @@ class StateCompatTests(Phase3Base):
         st, _ = other.request('PUT', '/api/state/etmf_audit', {'value': '[]'})
         self.assertEqual(st, 403)
         self.ok(cra.request('POST', '/api/state/seed', {'items': [{'key': 'etmf_projects', 'value': '[]'}]}))
+
+
+class FrontendBuildTests(unittest.TestCase):
+    def test_patches_apply(self):
+        import subprocess, sys
+        tool = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tools', 'build_frontend.py')
+        r = subprocess.run([sys.executable, tool, '--check'], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_committed_page_is_up_to_date(self):
+        import importlib.util
+        repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        spec = importlib.util.spec_from_file_location('build_frontend', os.path.join(repo, 'tools', 'build_frontend.py'))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        with open(os.path.join(repo, 'deploy', 'web-next', 'index.html'), encoding='utf-8') as f:
+            self.assertEqual(f.read(), mod.build(), '页面没有重新生成：请运行 python3 tools/build_frontend.py')
 
 
 class UpgradeTests(unittest.TestCase):

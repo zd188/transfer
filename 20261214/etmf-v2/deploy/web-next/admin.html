@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>eTMF v2 · 管理控制台</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root{--b:#e5e7eb;--mut:#6b7280;--pri:#2563eb;--ok:#15803d;--bad:#b91c1c;--warn:#b45309}
+  *{box-sizing:border-box}
+  body{font-family:-apple-system,"Microsoft YaHei",sans-serif;background:#f5f7fa;color:#1f2937;margin:0;font-size:14px}
+  .wrap{max-width:1180px;margin:24px auto;padding:0 16px}
+  .banner{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:8px;padding:10px 14px;font-size:13px;line-height:1.7;margin-bottom:16px}
+  .card{background:#fff;border:1px solid var(--b);border-radius:10px;padding:18px;margin-bottom:16px}
+  h1{font-size:20px;margin:0 0 6px} h2{font-size:15px;margin:0 0 12px} h3{font-size:14px;margin:16px 0 8px}
+  label{font-size:13px;color:#374151}
+  input[type=text],input[type=password],select,textarea{padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;font-family:inherit}
+  textarea{width:100%;min-height:120px;font-family:ui-monospace,Consolas,monospace}
+  button{padding:6px 12px;border-radius:6px;border:1px solid #d1d5db;background:#fff;cursor:pointer;font-size:13px;margin:2px 4px 2px 0}
+  button:hover{border-color:#9ca3af} button:disabled{opacity:.5;cursor:default}
+  button.primary{background:var(--pri);border-color:var(--pri);color:#fff}
+  button.danger{color:var(--bad)}
+  button.link{border:none;background:none;color:var(--pri);padding:2px 4px}
+  pre{background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;font-size:12px;overflow:auto;white-space:pre-wrap;word-break:break-all;max-height:420px}
+  table{border-collapse:collapse;width:100%;font-size:13px}
+  th,td{border-bottom:1px solid var(--b);padding:7px 8px;text-align:left;vertical-align:top}
+  th{background:#f9fafb;font-weight:600;color:#374151;white-space:nowrap}
+  tr.archived td{color:#9ca3af}
+  .ok{color:var(--ok);font-weight:600} .bad{color:var(--bad);font-weight:600} .mut{color:var(--mut)} .warn{color:var(--warn)}
+  .tag{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;background:#eef2ff;color:#3730a3;margin:1px 4px 1px 0}
+  .tag.gray{background:#f3f4f6;color:#4b5563} .tag.red{background:#fee2e2;color:#991b1b} .tag.green{background:#dcfce7;color:#166534}
+  .tabs{display:flex;gap:4px;border-bottom:1px solid var(--b);margin-bottom:16px;flex-wrap:wrap}
+  .tabs button{border:none;border-bottom:2px solid transparent;border-radius:0;margin:0;padding:10px 14px;background:none}
+  .tabs button.active{border-bottom-color:var(--pri);color:var(--pri);font-weight:600}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
+  .hidden{display:none !important}
+  .top{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+  .perm-set label{margin-right:8px;white-space:nowrap}
+  details summary{cursor:pointer;color:var(--pri)}
+  .projbox{max-height:160px;overflow:auto;border:1px solid var(--b);border-radius:6px;padding:4px 8px;margin-top:4px;background:#fff}
+  .projbox label{display:block}
+  #toast{position:fixed;right:20px;bottom:20px;max-width:420px;padding:10px 14px;border-radius:8px;color:#fff;font-size:13px;box-shadow:0 4px 16px rgba(0,0,0,.2);z-index:9;white-space:pre-wrap}
+  .help{font-size:12px;color:var(--mut);line-height:1.7}
+  ul{font-size:13px;line-height:1.9;padding-left:20px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="banner"><b>这是 eTMF v2 的测试入口，不是正式界面。</b>阶段 2 提供项目、中心、角色、管理员的配置和权限查看。正式界面会在文件功能完成后整体切换；生产系统（原地址）不受影响。这里的配置保存在新库里，正式上线时会保留。</div>
+
+  <div class="card" id="loginCard">
+    <h1>登录</h1>
+    <form id="loginForm" style="max-width:360px">
+      <div class="row"><label style="width:90px">MxsDoc 账号</label><input type="text" id="acc" autocomplete="username" style="flex:1"></div>
+      <div class="row"><label style="width:90px">密码</label><input type="password" id="pwd" autocomplete="current-password" style="flex:1"></div>
+      <button class="primary" type="submit">登录</button>
+    </form>
+    <div id="loginMsg" style="margin-top:10px;font-size:13px"></div>
+  </div>
+
+  <div id="main" class="hidden">
+    <div class="card top">
+      <div><b id="uName"></b> <span class="mut" id="uRole"></span></div>
+      <div><a href="index.html" style="margin-right:12px">← 返回 eTMF</a><button onclick="refreshAll()">刷新</button><button onclick="logout()">退出登录</button></div>
+    </div>
+    <div class="tabs" id="tabs">
+      <button data-tab="mine" class="active">我的权限</button>
+      <button data-tab="projects" class="adm">项目与中心</button>
+      <button data-tab="roles" class="adm">角色配置</button>
+      <button data-tab="admins" class="adm">管理员</button>
+      <button data-tab="system">系统检查</button>
+    </div>
+
+    <!-- 我的权限 -->
+    <div class="card tab" id="tab-mine"><h2>当前账号能看到的项目和权限</h2><div id="mineBody"></div>
+      <p class="help">这些结果由服务端计算，正式界面的项目下拉、导航、按钮都会以它为准。</p></div>
+
+    <!-- 项目与中心 -->
+    <div class="card tab hidden" id="tab-projects">
+      <div class="top"><h2 style="margin:0">项目与中心</h2>
+        <div><button onclick="discover()" id="discoverBtn">立即从 MxsDoc 发现</button><span class="mut" id="discoverInfo"></span></div></div>
+      <p class="help">项目和中心来自 MxsDoc 根目录下的文件夹，服务每 10 分钟自动同步一次；新建文件夹后也可以点「立即从 MxsDoc 发现」。
+        归档只是在 eTMF 里隐藏，不会删除 MxsDoc 上的文件夹；MxsDoc 文件夹改名后，旧名称会显示「MxsDoc 上未找到」，可以归档。</p>
+      <details><summary>新建项目（同时在 MxsDoc 建标准目录）</summary>
+        <div class="row" style="margin-top:8px"><input type="text" id="npCode" placeholder="项目编号（即文件夹名）" style="width:200px">
+          <input type="text" id="npName" placeholder="试验简称" style="width:200px">
+          <input type="text" id="npDesc" placeholder="项目描述（可空）" style="flex:1;min-width:200px">
+          <label><input type="checkbox" id="npDirs" checked> 建标准目录</label>
+          <button class="primary" onclick="createProject()">新建</button></div>
+      </details>
+      <div id="projBody" style="margin-top:12px"></div>
+    </div>
+
+    <!-- 角色配置 -->
+    <div class="card tab hidden" id="tab-roles">
+      <h2>项目层角色</h2>
+      <p class="help">PM / APM / CTA / QC：看项目层和全部中心。CRA：只看下方「中心 CRA」里分配给他的中心。没有任何角色的账号看不到项目。
+        改角色时，权限会恢复成该角色的默认值；需要的话再勾选调整。</p>
+      <div id="trialBody"></div>
+      <details style="margin-top:10px"><summary>新增项目层角色</summary>
+        <div class="row" style="margin-top:8px"><input type="text" id="nrAcc" placeholder="账号，如 zhangsan@tgrx.local" style="width:240px">
+          <input type="text" id="nrName" placeholder="姓名" style="width:120px">
+          <select id="nrRole"></select>
+          <button class="primary" onclick="createTrial()">新增</button></div>
+        <div class="projbox" id="nrProjs"></div>
+      </details>
+
+      <h2 style="margin-top:24px">中心 CRA</h2>
+      <div class="row"><label>项目</label><select id="srProj" onchange="renderSiteRoles()"></select></div>
+      <div id="siteRoleBody"></div>
+
+      <h2 style="margin-top:24px">批量导入</h2>
+      <div class="row"><label>导入内容</label>
+        <select id="impKind" onchange="impHint()"><option value="trial">项目层角色</option><option value="site">中心 CRA</option></select></div>
+      <p class="help" id="impHelp"></p>
+      <textarea id="impText" placeholder="在 Excel 里选中包含表头的区域，复制后粘贴到这里（也可以粘贴 CSV）"></textarea>
+      <div class="row"><button onclick="doImport(true)">校验</button><button class="primary" onclick="doImport(false)">导入</button></div>
+      <pre id="impOut" class="hidden"></pre>
+    </div>
+
+    <!-- 管理员 -->
+    <div class="card tab hidden" id="tab-admins">
+      <h2>管理员名单</h2>
+      <p class="help">管理员可以看所有项目、拥有全部权限，并能配置项目、角色和管理员。装机管理员由服务器配置文件决定，这里不能删除。</p>
+      <div id="adminFixed"></div>
+      <h3>其他管理员（每行一个账号）</h3>
+      <textarea id="adminText" style="min-height:90px"></textarea>
+      <div class="row"><button class="primary" onclick="saveAdmins()">保存</button><span class="mut" id="adminInfo"></span></div>
+      <h3>登录过新系统的账号</h3><div id="usersBody"></div>
+    </div>
+
+    <!-- 系统检查 -->
+    <div class="card tab hidden" id="tab-system">
+      <h2>自检（验收清单）</h2><ul id="checks"></ul>
+      <button onclick="runChecks()">重新自检</button>
+      <button onclick="fsHealth()" class="adm">检查 MxsDoc 服务账号</button>
+      <button onclick="show(api('GET','/api/bootstrap'))">查看 /api/bootstrap</button>
+      <button onclick="show(api('GET','/api/me/access'))">查看 /api/me/access</button>
+      <pre id="out" class="hidden"></pre>
+    </div>
+  </div>
+</div>
+<div id="toast" class="hidden"></div>
+<script>
+'use strict';
+let CSRF = '', BOOT = null, ADMIN_PROJECTS = [], TRIAL = [], SITE_ROLES = [], ADMINS = null;
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const PERM = () => (BOOT && BOOT.permission_keys) || [];
+const permLabel = k => (PERM().find(p => p.key === k) || {label:k}).label;
+
+async function api(method, path, body){
+  const opt = {method, headers:{'Accept':'application/json'}, credentials:'same-origin'};
+  if (body !== undefined){ opt.headers['Content-Type']='application/json'; opt.body=JSON.stringify(body); }
+  if (method !== 'GET' && CSRF) opt.headers['X-CSRF-Token'] = CSRF;
+  const r = await fetch(path, opt);
+  let data = null; try { data = await r.json(); } catch(e) {}
+  return {status:r.status, data};
+}
+/* 调用接口；失败时提示并返回 null。409 冲突时自动刷新数据。 */
+async function call(method, path, body, okMsg){
+  const r = await api(method, path, body);
+  if (r.status === 200 && r.data && r.data.ok){ if (okMsg) toast(okMsg, true); return r.data.data; }
+  const err = (r.data && r.data.error) || {};
+  if (r.status === 401){ toast('登录已过期，请重新登录'); setTimeout(()=>location.reload(), 1200); return null; }
+  if (r.status === 409 && err.code === 'conflict'){ toast('数据已被其他人修改，已刷新为最新内容，请重新操作'); await refreshAll(); return null; }
+  toast((err.message || ('请求失败 HTTP ' + r.status)));
+  return null;
+}
+let toastTimer = null;
+function toast(msg, ok){
+  const t = $('toast'); t.textContent = msg; t.style.background = ok ? '#15803d' : '#b91c1c';
+  t.classList.remove('hidden'); clearTimeout(toastTimer); toastTimer = setTimeout(()=>t.classList.add('hidden'), ok ? 2500 : 6000);
+}
+
+/* ---------------- 登录 / 启动 ---------------- */
+$('loginForm').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  $('loginMsg').textContent = '登录中…';
+  const r = await api('POST', '/api/auth/login', {account:$('acc').value, password:$('pwd').value});
+  $('pwd').value = '';
+  if (r.status === 200){ $('loginMsg').textContent=''; CSRF = r.data.data.csrf_token; start(); }
+  else $('loginMsg').innerHTML = '<span class="bad">登录失败（HTTP '+r.status+'）：'+esc((r.data&&r.data.error&&r.data.error.message)||'')+'</span>';
+});
+async function logout(){ await api('POST','/api/auth/logout',{}); CSRF=''; location.reload(); }
+
+async function start(){
+  $('loginCard').classList.add('hidden'); $('main').classList.remove('hidden');
+  await refreshAll();
+  runChecks();
+}
+async function refreshAll(){
+  const b = await call('GET', '/api/bootstrap');
+  if (!b) return;
+  BOOT = b; CSRF = b.csrf_token;
+  const navName = {admin:'管理员', manager:'项目管理角色（PM/APM/CTA/QC）', cra:'CRA', other:'没有角色'}[b.nav_role] || b.nav_role;
+  $('uName').textContent = b.user.display_name + (b.user.display_name !== b.user.account ? '（'+b.user.account+'）' : '');
+  $('uRole').textContent = '· ' + navName + ' · 版本 ' + b.app_version;
+  document.querySelectorAll('.adm').forEach(el => el.classList.toggle('hidden', !b.user.is_admin));
+  renderMine();
+  if (b.user.is_admin){
+    const [ps, tr, sr, ad, us] = await Promise.all([
+      call('GET','/api/projects?all=1'), call('GET','/api/admin/trial-roles'), call('GET','/api/admin/site-roles'),
+      call('GET','/api/admin/admins'), call('GET','/api/admin/users')]);
+    ADMIN_PROJECTS = ps || []; TRIAL = tr || []; SITE_ROLES = sr || []; ADMINS = ad;
+    renderProjects(); renderTrial(); renderSiteRoleProjects(); renderAdmins(us || []); impHint();
+    $('discoverInfo').textContent = b.last_discover_at ? ' 上次同步：' + fmtTime(b.last_discover_at) : ' 尚未同步';
+  }
+}
+const fmtTime = s => s ? new Date(s).toLocaleString('zh-CN', {hour12:false}) : '';
+document.querySelectorAll('#tabs button').forEach(btn => btn.onclick = () => {
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b === btn));
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('hidden', t.id !== 'tab-' + btn.dataset.tab));
+});
+
+/* ---------------- 我的权限 ---------------- */
+function renderMine(){
+  const ps = BOOT.projects;
+  if (!ps.length){
+    $('mineBody').innerHTML = '<p class="warn">当前账号没有任何项目角色，所以看不到项目。请联系管理员在「角色配置」里添加。</p>';
+    return;
+  }
+  $('mineBody').innerHTML = '<table><tr><th>项目</th><th>可见范围</th><th>中心</th><th>权限</th></tr>' + ps.map(p =>
+    '<tr><td><b>'+esc(p.code)+'</b>'+(p.pname?'<div class="mut">'+esc(p.pname)+'</div>':'')+'</td>'+
+    '<td>'+(p.full?'<span class="tag green">项目层 + 全部中心</span>':'<span class="tag">只看负责的中心</span>')+'</td>'+
+    '<td>'+(p.sites.length?p.sites.map(s=>'<span class="tag gray">'+esc(s.dir_name)+'</span>').join(''):'<span class="mut">无</span>')+'</td>'+
+    '<td>'+(p.perms.length?p.perms.map(k=>'<span class="tag">'+esc(permLabel(k))+'</span>').join(''):'<span class="mut">无</span>')+'</td></tr>').join('') + '</table>';
+}
+
+/* ---------------- 项目与中心 ---------------- */
+const OPEN = new Set();
+function renderProjects(){
+  if (!ADMIN_PROJECTS.length){ $('projBody').innerHTML = '<p class="mut">还没有项目。点「立即从 MxsDoc 发现」，或新建项目。</p>'; return; }
+  const craBySite = {};
+  SITE_ROLES.forEach(r => (craBySite[r.site_id] = craBySite[r.site_id] || []).push(r.account));
+  $('projBody').innerHTML = '<table><tr><th>项目编号</th><th>试验简称 / 描述</th><th>中心</th><th>状态</th><th>操作</th></tr>' +
+    ADMIN_PROJECTS.map((p, i) => {
+      const act = p.status === 'active';
+      const flags = [];
+      if (!act) flags.push('<span class="tag gray">已归档</span>');
+      if (act && p.remote_missing) flags.push('<span class="tag red">MxsDoc 上未找到</span>');
+      if (act && !p.remote_missing && (!p.has_trial || !p.has_site_folder)) flags.push('<span class="tag red">缺标准目录</span>');
+      if (!flags.length) flags.push('<span class="tag green">正常</span>');
+      const nSites = p.sites.filter(s => s.status === 'active').length;
+      let html = '<tr class="'+(act?'':'archived')+'"><td><b>'+esc(p.code)+'</b></td>'+
+        '<td><input type="text" id="pn_'+i+'" value="'+esc(p.pname)+'" placeholder="试验简称" style="width:160px" '+(act?'':'disabled')+'> '+
+        '<input type="text" id="pd_'+i+'" value="'+esc(p.description)+'" placeholder="描述" style="width:220px" '+(act?'':'disabled')+'></td>'+
+        '<td><button class="link" onclick="toggleSites('+i+')">'+nSites+' 个 '+(OPEN.has(p.id)?'▲':'▼')+'</button></td>'+
+        '<td>'+flags.join('')+'</td><td>'+
+        (act ? '<button onclick="saveProject('+i+')">保存</button><button onclick="initProject('+i+')">建标准目录</button>'+
+               '<button class="danger" onclick="setProjectStatus('+i+',\'archived\')">归档</button>'
+             : '<button onclick="setProjectStatus('+i+',\'active\')">恢复</button>') + '</td></tr>';
+      if (OPEN.has(p.id)){
+        html += '<tr><td></td><td colspan="4"><table><tr><th>中心文件夹</th><th>编号</th><th>名称</th><th>CRA</th><th>状态</th><th>操作</th></tr>' +
+          p.sites.map((s, j) => {
+            const sa = s.status === 'active';
+            return '<tr class="'+(sa?'':'archived')+'"><td>'+esc(s.dir_name)+'</td>'+
+              '<td><input type="text" id="sc_'+i+'_'+j+'" value="'+esc(s.code)+'" style="width:70px" '+(sa?'':'disabled')+'></td>'+
+              '<td><input type="text" id="sn_'+i+'_'+j+'" value="'+esc(s.name)+'" style="width:180px" '+(sa?'':'disabled')+'></td>'+
+              '<td>'+((craBySite[s.id]||[]).map(a=>'<span class="tag gray">'+esc(a)+'</span>').join('')||'<span class="mut">未分配</span>')+'</td>'+
+              '<td>'+(sa ? (s.remote_missing?'<span class="tag red">MxsDoc 上未找到</span>':'<span class="tag green">正常</span>') : '<span class="tag gray">已归档</span>')+'</td><td>'+
+              (sa ? '<button onclick="saveSite('+i+','+j+')">保存</button><button onclick="initSite('+i+','+j+')">建标准目录</button>'+
+                    '<button class="danger" onclick="setSiteStatus('+i+','+j+',\'archived\')">归档</button>'
+                  : '<button onclick="setSiteStatus('+i+','+j+',\'active\')">恢复</button>') + '</td></tr>';
+          }).join('') +
+          (act ? '<tr><td colspan="6"><div class="row"><input type="text" id="ns_'+i+'" placeholder="新中心文件夹名，如 site03-复旦大学附属中山医院" style="width:360px">'+
+                 '<label><input type="checkbox" id="nsd_'+i+'" checked> 建标准目录</label><button class="primary" onclick="createSite('+i+')">新增中心</button></div></td></tr>' : '') +
+          '</table></td></tr>';
+      }
+      return html;
+    }).join('') + '</table>';
+}
+function toggleSites(i){ const id = ADMIN_PROJECTS[i].id; OPEN.has(id) ? OPEN.delete(id) : OPEN.add(id); renderProjects(); }
+async function discover(){
+  $('discoverBtn').disabled = true; $('discoverInfo').textContent = ' 正在读取 MxsDoc…';
+  const r = await call('POST', '/api/projects/discover', {});
+  $('discoverBtn').disabled = false;
+  if (r){
+    toast('同步完成：新项目 '+r.projects_new.length+' 个，新中心 '+r.sites_new.length+' 个' + (r.errors.length ? '\n读取失败：'+r.errors.join('；') : ''), !r.errors.length);
+    await refreshAll();
+  } else $('discoverInfo').textContent = '';
+}
+function dirsMsg(d){ return d ? '\n标准目录：新建 '+d.created+'，已存在 '+d.exist + (d.errors.length ? '，失败 '+d.errors.length+'：\n'+d.errors.slice(0,5).join('\n') : '') : ''; }
+async function createProject(){
+  const code = $('npCode').value.trim();
+  if (!code) return toast('请填写项目编号');
+  const dirs = $('npDirs').checked;
+  if (dirs) toast('正在 MxsDoc 建标准目录，约需 1 分钟，请稍候…', true);
+  const r = await call('POST', '/api/projects', {code, pname:$('npName').value, description:$('npDesc').value, init_dirs:dirs});
+  if (r){ toast('项目已新建' + dirsMsg(r.init_dirs), !(r.init_dirs && r.init_dirs.errors.length)); $('npCode').value=$('npName').value=$('npDesc').value=''; await refreshAll(); }
+}
+async function saveProject(i){
+  const p = ADMIN_PROJECTS[i];
+  if (await call('PATCH', '/api/projects/'+p.id, {pname:$('pn_'+i).value, description:$('pd_'+i).value, expected_version:p.row_version}, '已保存')) await refreshAll();
+}
+async function setProjectStatus(i, status){
+  const p = ADMIN_PROJECTS[i];
+  if (status === 'archived' && !confirm('归档项目 '+p.code+'？\n归档后所有人都看不到它（MxsDoc 上的文件夹不受影响），可以随时恢复。')) return;
+  if (await call('PATCH', '/api/projects/'+p.id, {status, expected_version:p.row_version}, status==='archived'?'已归档':'已恢复')) await refreshAll();
+}
+async function initProject(i){
+  const p = ADMIN_PROJECTS[i];
+  if (!confirm('在 MxsDoc 为项目 '+p.code+' 补齐标准目录（Trial 全套 + 每个中心全套）？\n已存在的目录会跳过，不会删除或覆盖任何东西。')) return;
+  toast('正在建目录，请稍候…', true);
+  const r = await call('POST', '/api/projects/'+p.id+'/init-dirs', {});
+  if (r){ toast('完成' + dirsMsg(r), !r.errors.length); await refreshAll(); }
+}
+async function createSite(i){
+  const p = ADMIN_PROJECTS[i], dir = $('ns_'+i).value.trim();
+  if (!dir) return toast('请填写中心文件夹名');
+  const r = await call('POST', '/api/projects/'+p.id+'/sites', {dir_name:dir, init_dirs:$('nsd_'+i).checked});
+  if (r){ toast('中心已新增' + dirsMsg(r.init_dirs), !(r.init_dirs && r.init_dirs.errors.length)); await refreshAll(); }
+}
+async function saveSite(i, j){
+  const p = ADMIN_PROJECTS[i], s = p.sites[j];
+  if (await call('PATCH', '/api/projects/'+p.id+'/sites/'+s.id, {code:$('sc_'+i+'_'+j).value, name:$('sn_'+i+'_'+j).value, expected_version:s.row_version}, '已保存')) await refreshAll();
+}
+async function setSiteStatus(i, j, status){
+  const p = ADMIN_PROJECTS[i], s = p.sites[j];
+  if (status === 'archived' && !confirm('归档中心 '+s.dir_name+'？MxsDoc 上的文件夹不受影响。')) return;
+  if (await call('PATCH', '/api/projects/'+p.id+'/sites/'+s.id, {status, expected_version:s.row_version}, status==='archived'?'已归档':'已恢复')) await refreshAll();
+}
+async function initSite(i, j){
+  const p = ADMIN_PROJECTS[i], s = p.sites[j];
+  toast('正在建目录，请稍候…', true);
+  const r = await call('POST', '/api/projects/'+p.id+'/sites/'+s.id+'/init-dirs', {});
+  if (r) toast('完成' + dirsMsg(r), !r.errors.length);
+}
+
+/* ---------------- 角色配置 ---------------- */
+const activeProjects = () => ADMIN_PROJECTS.filter(p => p.status === 'active');
+const projCode = id => (ADMIN_PROJECTS.find(p => p.id === id) || {code:'(已归档)'}).code;
+function projChecks(prefix, selected){
+  return activeProjects().map(p => '<label><input type="checkbox" class="'+prefix+'" value="'+esc(p.id)+'" '+(selected.includes(p.id)?'checked':'')+'> '+esc(p.code)+(p.pname?' <span class="mut">'+esc(p.pname)+'</span>':'')+'</label>').join('') || '<span class="mut">还没有项目</span>';
+}
+function renderTrial(){
+  $('nrRole').innerHTML = BOOT.roles.map(r => '<option>'+r+'</option>').join('');
+  $('nrProjs').innerHTML = projChecks('nrP', []);
+  if (!TRIAL.length){ $('trialBody').innerHTML = '<p class="mut">还没有配置任何角色。</p>'; return; }
+  $('trialBody').innerHTML = '<table><tr><th>账号</th><th>姓名</th><th>角色</th><th>项目</th><th>权限</th><th>操作</th></tr>' +
+    TRIAL.map((r, i) => '<tr><td>'+esc(r.account)+'</td>'+
+      '<td><input type="text" id="tn_'+i+'" value="'+esc(r.display_name)+'" style="width:90px"></td>'+
+      '<td><select id="tr_'+i+'">'+BOOT.roles.map(x=>'<option '+(x===r.role?'selected':'')+'>'+x+'</option>').join('')+'</select></td>'+
+      '<td><details><summary>'+(r.project_ids.map(id=>esc(projCode(id))).join('、')||'未选')+'</summary><div class="projbox">'+projChecks('tp_'+i, r.project_ids)+'</div></details></td>'+
+      '<td class="perm-set">'+PERM().map(p=>'<label><input type="checkbox" class="tk_'+i+'" value="'+p.key+'" '+(r.permissions.includes(p.key)?'checked':'')+'>'+esc(p.label)+'</label>').join('')+'</td>'+
+      '<td style="white-space:nowrap"><button onclick="saveTrial('+i+')">保存</button><button class="danger" onclick="delTrial('+i+')">删除</button></td></tr>').join('') + '</table>';
+}
+const checked = cls => [...document.querySelectorAll('input.'+cls+':checked')].map(x => x.value);
+async function createTrial(){
+  const body = {account:$('nrAcc').value, display_name:$('nrName').value, role:$('nrRole').value, project_ids:checked('nrP')};
+  if (await call('POST', '/api/admin/trial-roles', body, '已新增')){ $('nrAcc').value = $('nrName').value = ''; await refreshAll(); }
+}
+async function saveTrial(i){
+  const r = TRIAL[i], role = $('tr_'+i).value;
+  const body = {display_name:$('tn_'+i).value, role, project_ids:checked('tp_'+i), expected_version:r.row_version};
+  if (role === r.role) body.permissions = checked('tk_'+i);   // 改了角色则恢复该角色默认权限
+  else if (!confirm('角色从 '+r.role+' 改为 '+role+'，权限会恢复为 '+role+' 的默认值，继续？')) return;
+  if (await call('PATCH', '/api/admin/trial-roles/'+r.id, body, '已保存')) await refreshAll();
+}
+async function delTrial(i){
+  const r = TRIAL[i];
+  if (!confirm('删除 '+r.account+' 的 '+r.role+' 角色？')) return;
+  if (await call('DELETE', '/api/admin/trial-roles/'+r.id+'?expected_version='+r.row_version, undefined, '已删除')) await refreshAll();
+}
+function renderSiteRoleProjects(){
+  const cur = $('srProj').value;
+  $('srProj').innerHTML = activeProjects().map(p => '<option value="'+esc(p.id)+'">'+esc(p.code)+'</option>').join('');
+  if (cur && activeProjects().some(p => p.id === cur)) $('srProj').value = cur;
+  renderSiteRoles();
+}
+function renderSiteRoles(){
+  const p = ADMIN_PROJECTS.find(x => x.id === $('srProj').value);
+  if (!p){ $('siteRoleBody').innerHTML = '<p class="mut">还没有项目。</p>'; return; }
+  const cras = [...new Set(TRIAL.filter(r => r.role === 'CRA' && r.project_ids.includes(p.id)).map(r => r.account))].sort();
+  const sites = p.sites.filter(s => s.status === 'active');
+  if (!sites.length){ $('siteRoleBody').innerHTML = '<p class="mut">该项目还没有中心。</p>'; return; }
+  $('siteRoleBody').innerHTML = (cras.length ? '' : '<p class="warn">该项目还没有 CRA：先在上方「项目层角色」里给账号配置 CRA 角色并勾选该项目。</p>') +
+    '<table><tr><th>中心</th><th>负责的 CRA</th><th>添加</th></tr>' + sites.map(s => {
+      const rs = SITE_ROLES.filter(r => r.site_id === s.id);
+      const free = cras.filter(a => !rs.some(r => r.account === a));
+      return '<tr><td>'+esc(s.dir_name)+'</td><td>'+(rs.map(r => '<span class="tag gray">'+esc(r.account)+' <button class="link danger" title="取消分配" onclick="delSiteRole(\''+esc(r.id)+'\','+r.row_version+')">×</button></span>').join('')||'<span class="mut">未分配</span>')+'</td>'+
+        '<td>'+(free.length ? '<select id="sa_'+esc(s.id)+'"><option value="">选择 CRA…</option>'+free.map(a=>'<option>'+esc(a)+'</option>').join('')+'</select><button onclick="addSiteRole(\''+esc(p.id)+'\',\''+esc(s.id)+'\')">分配</button>' : '<span class="mut">—</span>')+'</td></tr>';
+    }).join('') + '</table>';
+}
+async function addSiteRole(pid, sid){
+  const account = $('sa_'+sid).value;
+  if (!account) return toast('请选择 CRA');
+  if (await call('POST', '/api/admin/site-roles', {account, project_id:pid, site_id:sid}, '已分配')) await refreshAll();
+}
+async function delSiteRole(id, ver){
+  if (await call('DELETE', '/api/admin/site-roles/'+id+'?expected_version='+ver, undefined, '已取消分配')) await refreshAll();
+}
+
+/* ---------------- 批量导入 ---------------- */
+const IMPORT_COLS = {
+  trial: [['account',['账号','account','邮箱']],['name',['姓名','name','名称']],['role',['角色','role']],['projects',['项目','project']],['permissions',['权限','permission']]],
+  site:  [['account',['CRA账号','账号','account']],['project',['项目','project']],['site',['中心','site']]],
+};
+function impHint(){
+  $('impHelp').innerHTML = $('impKind').value === 'trial'
+    ? '表头：<b>账号、姓名、角色、项目、权限</b>。角色填 PM/APM/CTA/CRA/QC；项目填项目编号，多个用「、」或逗号分隔；权限可空（空 = 新建时用角色默认、已有角色保持原样），也可填「上传、替换、下载、文件审批、操作审批、数据保存」。同一账号同一角色已存在时会合并项目。'
+    : '表头：<b>CRA账号、项目、中心</b>。中心可以填文件夹名（site01-xxx 医院）、编号（site01）或医院名。账号必须先在项目层角色里配置为该项目的 CRA。已分配的会跳过。';
+}
+function normHead(s){ return String(s == null ? '' : s).trim().toLowerCase().replace(/\s+/g,'').replace(/[*：:（）()]/g,''); }
+function parseTable(text){
+  const lines = text.replace(/\r/g,'').split('\n').filter(l => l.trim());
+  if (!lines.length) return [];
+  const tsv = lines[0].includes('\t');
+  const split = l => tsv ? l.split('\t') : parseCsvLine(l);
+  return lines.map(l => split(l).map(c => c.trim()));
+}
+function parseCsvLine(l){
+  const out = []; let cur = '', q = false;
+  for (let i = 0; i < l.length; i++){
+    const ch = l[i];
+    if (q){ if (ch === '"'){ if (l[i+1] === '"'){ cur += '"'; i++; } else q = false; } else cur += ch; }
+    else if (ch === '"') q = true; else if (ch === ','){ out.push(cur); cur = ''; } else cur += ch;
+  }
+  out.push(cur); return out;
+}
+async function doImport(dry){
+  const kind = $('impKind').value, table = parseTable($('impText').value);
+  if (table.length < 2) return toast('请粘贴包含表头和至少一行数据的表格');
+  const heads = table[0].map(normHead), idx = {};
+  for (const [key, names] of IMPORT_COLS[kind]){
+    idx[key] = heads.findIndex(h => names.some(n => h === normHead(n) || h.includes(normHead(n))));
+  }
+  const missing = IMPORT_COLS[kind].filter(([k]) => idx[k] < 0 && !(kind === 'trial' && (k === 'name' || k === 'permissions'))).map(([k, n]) => n[0]);
+  if (missing.length) return toast('表头缺少：' + missing.join('、'));
+  const rows = table.slice(1).map(cells => { const o = {}; for (const k in idx) if (idx[k] >= 0) o[k] = cells[idx[k]] || ''; return o; });
+  const url = kind === 'trial' ? '/api/admin/trial-roles/import' : '/api/admin/site-roles/import';
+  const r = await call('POST', url, {rows, dry_run:dry});
+  if (!r) return;
+  const lines = ['共 '+r.total+' 行'];
+  if (r.errors.length){ lines.push('有 '+r.errors.length+' 行有问题，整批没有导入：'); r.errors.forEach(e => lines.push('  第 '+(e.row+1)+' 行（表格行号）：'+e.error)); }
+  else if (dry) lines.push('校验通过，可以导入（有效 '+r.valid+' 行' + (r.skipped ? '，将跳过 '+r.skipped+' 行已存在' : '') + '）');
+  else lines.push('导入完成：新增 '+r.created + (r.merged != null ? '，合并 '+r.merged : '') + (r.skipped ? '，跳过 '+r.skipped : ''));
+  $('impOut').textContent = lines.join('\n'); $('impOut').classList.remove('hidden');
+  if (!dry && !r.errors.length){ toast('导入完成', true); await refreshAll(); }
+}
+
+/* ---------------- 管理员 ---------------- */
+function renderAdmins(users){
+  if (!ADMINS) return;
+  $('adminFixed').innerHTML = '装机管理员：' + ADMINS.fixed.map(a => '<span class="tag green">'+esc(a)+'</span>').join('');
+  $('adminText').value = ADMINS.accounts.join('\n');
+  $('adminInfo').textContent = ADMINS.updated_at ? '最后修改：'+fmtTime(ADMINS.updated_at)+' '+(ADMINS.updated_by||'') : '';
+  $('usersBody').innerHTML = '<table><tr><th>账号</th><th>管理员</th><th>最近登录</th></tr>' + users.map(u =>
+    '<tr><td>'+esc(u.account)+'</td><td>'+((u.is_admin || ADMINS.fixed.includes(u.account))?'是':'')+'</td><td>'+esc(fmtTime(u.last_login_at))+'</td></tr>').join('') + '</table>';
+}
+async function saveAdmins(){
+  const accounts = $('adminText').value.split(/[\n,，;；\s]+/).map(s => s.trim()).filter(Boolean);
+  if (await call('PUT', '/api/admin/admins', {accounts, expected_version:ADMINS.row_version}, '管理员名单已保存')) await refreshAll();
+}
+
+/* ---------------- 系统检查 ---------------- */
+async function fsHealth(){ $('out').classList.remove('hidden'); $('out').textContent='检查中…'; show(api('GET','/api/fs/health')); }
+async function show(p){ const r = await p; $('out').classList.remove('hidden'); $('out').textContent = 'HTTP '+r.status+'\n'+JSON.stringify(r.data, null, 1); }
+async function runChecks(){
+  const items = [];
+  const add = (ok, text) => items.push('<li><span class="'+(ok?'ok':'bad')+'">'+(ok?'✓':'✗')+'</span> '+esc(text)+'</li>');
+  const ls = Object.keys(localStorage), ss = Object.keys(sessionStorage);
+  const dump = ls.map(k=>k+'='+localStorage.getItem(k)).join('\n') + ss.map(k=>k+'='+sessionStorage.getItem(k)).join('\n');
+  add(!/pwd|password|authCode/i.test(dump), '浏览器本地存储里没有密码或 MxsDoc 授权码');
+  add(!/etmf_sid/.test(document.cookie), '会话 Cookie 是 HttpOnly：页面脚本读不到');
+  const me = await api('GET','/api/auth/me');
+  add(me.status===200 || me.status===401, '会话接口可用（当前 '+(me.status===200?'已登录':'未登录')+'）');
+  const noCsrf = await fetch('/api/auth/logout', {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:'{}'});
+  add(noCsrf.status===401 || noCsrf.status===403, '不带安全令牌的写请求被拒绝（HTTP '+noCsrf.status+'）');
+  const h = await api('GET','/api/health');
+  add(h.status===200, '服务健康：'+(h.data&&h.data.data?('版本 '+h.data.data.version+'，数据库版本 '+h.data.data.schema_version):'失败'));
+  $('checks').innerHTML = items.join('');
+}
+
+/* 已登录（刷新页面）时直接进入 */
+(async () => {
+  const me = await api('GET', '/api/auth/me');
+  if (me.status === 200){ CSRF = me.data.data.csrf_token; start(); }
+})();
+</script>
+</body>
+</html>
