@@ -12,6 +12,6 @@
 | `tests/` | `cd tests && python3 -m unittest`（有 node 和基线 index.html 时，会额外跑前端对照测试） |
 | `docs/` | 各阶段的部署与验收说明 |
 
-当前进度：**阶段 3**（见 `docs/阶段3-部署与验收.md`；之前的阶段见 `docs/阶段1-部署与验收.md`、`docs/阶段2-部署与验收.md`）。
+当前进度：**阶段 3，准备正式上线**（上线步骤见 `docs/上线步骤.md`）（见 `docs/阶段3-部署与验收.md`；之前的阶段见 `docs/阶段1-部署与验收.md`、`docs/阶段2-部署与验收.md`）。
 
 页面：`deploy/web-next/index.html` 由 `python3 tools/build_frontend.py` 生成（v1.27 原页面 `frontend/base-v1.27.html` + 补丁 + `frontend/compat.js`），不要直接改它；管理界面是 `deploy/web-next/admin.html`。

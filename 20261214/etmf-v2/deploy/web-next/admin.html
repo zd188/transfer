@@ -371,14 +371,18 @@ function renderSiteRoles(){
   const p = ADMIN_PROJECTS.find(x => x.id === $('srProj').value);
   if (!p){ $('siteRoleBody').innerHTML = '<p class="mut">还没有项目。</p>'; return; }
   const cras = [...new Set(TRIAL.filter(r => r.role === 'CRA' && r.project_ids.includes(p.id)).map(r => r.account))].sort();
+  // 账号 → 姓名（取该项目里 CRA 角色填写的姓名）；显示为「姓名（账号）」，没填姓名只显示账号
+  const names = {};
+  TRIAL.filter(r => r.display_name).forEach(r => { if (!names[r.account] || r.project_ids.includes(p.id)) names[r.account] = r.display_name; });
+  const who = a => names[a] ? names[a] + '（' + a + '）' : a;
   const sites = p.sites.filter(s => s.status === 'active');
   if (!sites.length){ $('siteRoleBody').innerHTML = '<p class="mut">该项目还没有中心。</p>'; return; }
   $('siteRoleBody').innerHTML = (cras.length ? '' : '<p class="warn">该项目还没有 CRA：先在上方「项目层角色」里给账号配置 CRA 角色并勾选该项目。</p>') +
     '<table><tr><th>中心</th><th>负责的 CRA</th><th>添加</th></tr>' + sites.map(s => {
       const rs = SITE_ROLES.filter(r => r.site_id === s.id);
       const free = cras.filter(a => !rs.some(r => r.account === a));
-      return '<tr><td>'+esc(s.dir_name)+'</td><td>'+(rs.map(r => '<span class="tag gray">'+esc(r.account)+' <button class="link danger" title="取消分配" onclick="delSiteRole(\''+esc(r.id)+'\','+r.row_version+')">×</button></span>').join('')||'<span class="mut">未分配</span>')+'</td>'+
-        '<td>'+(free.length ? '<select id="sa_'+esc(s.id)+'"><option value="">选择 CRA…</option>'+free.map(a=>'<option>'+esc(a)+'</option>').join('')+'</select><button onclick="addSiteRole(\''+esc(p.id)+'\',\''+esc(s.id)+'\')">分配</button>' : '<span class="mut">—</span>')+'</td></tr>';
+      return '<tr><td>'+esc(s.dir_name)+'</td><td>'+(rs.map(r => '<span class="tag gray">'+esc(who(r.account))+' <button class="link danger" title="取消分配" onclick="delSiteRole(\''+esc(r.id)+'\','+r.row_version+')">×</button></span>').join('')||'<span class="mut">未分配</span>')+'</td>'+
+        '<td>'+(free.length ? '<select id="sa_'+esc(s.id)+'"><option value="">选择 CRA…</option>'+free.map(a=>'<option value="'+esc(a)+'">'+esc(who(a))+'</option>').join('')+'</select><button onclick="addSiteRole(\''+esc(p.id)+'\',\''+esc(s.id)+'\')">分配</button>' : '<span class="mut">—</span>')+'</td></tr>';
     }).join('') + '</table>';
 }
 async function addSiteRole(pid, sid){
