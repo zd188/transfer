@@ -75,7 +75,7 @@ class FakeMxsDoc:
                 return {'status': 'ok', 'data': code}
             return {'status': 'fail', 'msgInfo': '用户名或密码错误'}
         if f.get('authCode') not in self.codes:
-            return {'status': 'fail', 'msgInfo': '授权码无效'}
+            return {'status': 'fail', 'msgInfo': '无效授权码: AuthCode [%s] on [127.0.0.1] not exists' % f.get('authCode')}
         if path == '/DocSystem/Repos/getSubDocListRS.do':
             p = (f.get('path') or '/').rstrip('/') or '/'
             if p not in self.dirs:

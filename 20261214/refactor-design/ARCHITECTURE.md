@@ -564,8 +564,8 @@ data: {"seq":1234,"project":"proj_xxx","revision":88,"scopes":["files","tree","a
 
 | # | 问题 | 怎么确认 |
 |---|---|---|
-| Q1 | 服务器能否直接访问 MxsDoc？（现有代理就是服务器访问的，预计可以） | `curl -sS https://db0.tjrbiosciences.com/DocSystem/ -o /dev/null -w '%{http_code}'` |
-| Q2 | MxsDoc 的 authCode 有效期多长、过期时返回什么；`getDocRS` 是否返回 remark；`uploadDocRS` 的响应里是否带 docId | 阶段 1 用测试账号实测，结果写进文档 |
+| Q1 | ✅ 已确认能访问。服务器能否直接访问 MxsDoc？ | `curl -sS https://db0.tjrbiosciences.com/DocSystem/ -o /dev/null -w '%{http_code}'` |
+| Q2 | MxsDoc 的 authCode 有效期多长、过期时返回什么；`getDocRS` 是否返回 remark；`uploadDocRS` 的响应里是否带 docId | ✅ 部分确认（2026-12-14）：过期提示「无效授权码」、目录列表无 remark 字段、id 字段名为 docId。详见 `etmf-v2/docs/mxsdoc-notes.md`；getDocRS 和上传响应在阶段 3 前补测 |
 | Q3 | 是否有人绕过 eTMF、直接在 MxsDoc 网页上传或删除文件？频率高不高？ | 决定全量扫描间隔 |
 | Q4 | 当前生产是 HTTP（IP:80）还是 HTTPS（域名）？ | ✅ 已确认：HTTP |
 | Q5 | 各账号浏览器的 localStorage 导出，尤其是**归档率趋势**（只在本机） | 我会提供一段在浏览器控制台运行的导出脚本（MIGRATION.md §3） |

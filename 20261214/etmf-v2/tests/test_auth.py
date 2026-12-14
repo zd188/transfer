@@ -200,3 +200,22 @@ class KeepAliveTests(AppTestCase):
         self.assertEqual(r.status, 200)
         self.assertTrue(_json.loads(r.read())['ok'])
         conn.close()
+
+
+class ServiceAccountTests(AppTestCase):
+    def test_service_reader_relogin_on_expired_code(self):
+        svc = self.app.service
+        self.assertTrue(svc.list_dir('/文件管理系统-eTMF') is not None)
+        self.mx.codes.clear()                              # 模拟授权码全部过期
+        items = svc.list_dir('/文件管理系统-eTMF')          # 自动重新登录一次后成功
+        self.assertEqual([x['name'] for x in items], ['P1'])
+
+    def test_missing_dir_is_not_relogin(self):
+        from etmf.mxsdoc import MxError
+        self.app.service.list_dir('/文件管理系统-eTMF')     # 先完成首次登录
+        n = len(self.mx.calls)
+        with self.assertRaises(MxError) as cm:
+            self.app.service.list_dir('/不存在的目录')
+        self.assertEqual(cm.exception.kind, 'fail')
+        logins = [c for c in self.mx.calls[n:] if c[0].endswith('getAuthCode.do')]
+        self.assertEqual(logins, [])                       # 普通失败不触发重新登录

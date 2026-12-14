@@ -62,18 +62,19 @@ def main():
                         'shape': shape(r)}
 
     # 往下找一个文件，看文件条目和 getDocRS 的字段（是否带 remark、docId 字段名）
-    path, found = root, None
-    for _ in range(8):
+    # 广度优先找一个文件（最多列 60 个目录），看文件条目和 getDocRS 的字段
+    queue, found, path, listed = [root], None, root, 0
+    while queue and not found and listed < 60:
+        path = queue.pop(0)
         r = mx.post('/DocSystem/Repos/getSubDocListRS.do', {'reposId': cfg.mx_repos_id, 'path': path, 'authCode': code})
+        listed += 1
         lst = r.get('data') or []
         files = [x for x in lst if x.get('type') != 2]
         if files:
             found = files[0]
             break
-        dirs = [x for x in lst if x.get('type') == 2]
-        if not dirs:
-            break
-        path = path.rstrip('/') + '/' + dirs[0]['name']
+        queue.extend(path.rstrip('/') + '/' + x['name'] for x in lst if x.get('type') == 2)
+    out['dirs_listed_to_find_file'] = listed
     if found:
         out['file_item_keys'] = sorted(found.keys())
         out['file_item_has_remark'] = bool(found.get('remark'))

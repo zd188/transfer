@@ -16,8 +16,14 @@ import uuid
 from urllib.parse import urlparse
 
 
+def is_auth_code_error(msg):
+    """实测（2026-12-14）：授权码无效/过期时 msgInfo 为 "无效授权码: AuthCode [...] on [ip] not exists"。"""
+    m = str(msg or '')
+    return '无效授权码' in m or ('AuthCode' in m and 'not exists' in m)
+
+
 class MxError(Exception):
-    """kind: network（连不上/超时） | auth（账号密码或授权码无效） | fail（业务失败）"""
+    """kind: network（连不上/超时） | auth（账号或密码错误） | auth_code（授权码无效/过期） | fail（业务失败）"""
 
     def __init__(self, kind, message, raw=None):
         super().__init__(message)
@@ -117,7 +123,8 @@ class MxClient:
         r = self.post('/DocSystem/Repos/getSubDocListRS.do',
                       {'reposId': self.cfg.mx_repos_id, 'path': path or '/', 'authCode': auth_code})
         if r.get('status') != 'ok':
-            raise MxError('fail', r.get('msgInfo') or ('目录读取失败：' + (path or '/')), raw=r)
+            msg = r.get('msgInfo') or ('目录读取失败：' + (path or '/'))
+            raise MxError('auth_code' if is_auth_code_error(msg) else 'fail', msg, raw=r)
         items = r.get('data') or []
         for x in items:
             if x.get('id') is None:
@@ -131,6 +138,8 @@ class MxClient:
         r = self.post('/DocSystem/Doc/getDocRS.do',
                       {'reposId': self.cfg.mx_repos_id, 'path': p, 'name': name, 'authCode': auth_code})
         if r.get('status') != 'ok' or not r.get('data'):
+            if is_auth_code_error(r.get('msgInfo')):
+                raise MxError('auth_code', r.get('msgInfo'), raw=r)
             return None
         d = r['data']
         if d.get('id') is None:
@@ -166,9 +175,9 @@ class ServiceReader:
         try:
             return fn(self._auth(), *args)
         except MxError as e:
-            if e.kind == 'network':
+            if e.kind != 'auth_code':
                 raise
-            # 可能是授权码过期：重新登录后重试一次（Q2 实测后再细化判断条件）
+            # 授权码过期：重新登录后重试一次
             return fn(self._auth(refresh=True), *args)
 
     def list_dir(self, path):
