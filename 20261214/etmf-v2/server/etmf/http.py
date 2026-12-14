@@ -198,6 +198,7 @@ def make_handler(app):
                         result = Response({'ok': True, 'data': result})
                     elif result.raw is None and result.data is None:
                         result.data = {'ok': True}
+                    self._drain(req)      # 处理函数没读的请求体也要读掉，否则 keep-alive 下一个请求会错位
                     self._send(result)
             except ApiError as e:
                 err = {'code': e.code, 'message': e.message}

@@ -10,5 +10,5 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/opt/etmf/backup
-ReadOnlyPaths=/opt/etmf/data
+# SQLite WAL 模式下即使只读备份也要写 -shm 共享内存文件，所以数据目录必须可写
+ReadWritePaths=/opt/etmf/data /opt/etmf/backup

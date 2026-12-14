@@ -180,3 +180,23 @@ class MxDownTests(AppTestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class KeepAliveTests(AppTestCase):
+    def test_unread_body_does_not_corrupt_next_request(self):
+        """回归：logout 不读请求体时，同一连接上的下一个请求不能被解析成 '{}GET'。"""
+        import http.client
+        import json as _json
+        c = self.client()
+        c.login('pm@tgrx.local', 'pm-pw')
+        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=10)
+        h = {'Cookie': c.cookie, 'X-CSRF-Token': c.csrf, 'Origin': 'http://127.0.0.1:%d' % self.port,
+             'Content-Type': 'application/json'}
+        conn.request('POST', '/api/auth/logout', body=b'{}', headers=h)
+        r = conn.getresponse(); r.read()
+        self.assertEqual(r.status, 200)
+        conn.request('GET', '/api/health')
+        r = conn.getresponse()
+        self.assertEqual(r.status, 200)
+        self.assertTrue(_json.loads(r.read())['ok'])
+        conn.close()
