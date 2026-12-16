@@ -39,6 +39,10 @@ class FakeMxsDoc:
         self.stat_lock = threading.Lock()
         self.fail_next = {}             # 接口路径 -> 次数（返回 status=fail）
         self.next_id = 1000
+        # 哪种原生改名方式可用（与生产一致：renameDoc.do 只认网页会话，用授权码调用返回「用户未登录」）
+        # copy_rs = copyDocRS.do(isMove=1)；rs = renameDocRS.do；move_rs = moveDocRS.do；
+        # query = renameDoc.do?authCode=；None = 都不行
+        self.rename_via = 'copy_rs'
         self.lock = threading.Lock()
         self.server = None
 
@@ -76,7 +80,7 @@ class FakeMxsDoc:
         return self.next_id
 
     # ---- 接口实现 ----
-    def handle(self, path, f):
+    def handle(self, path, f, query_auth=False):
         self.calls.append((path, {k: v for k, v in f.items() if k not in ('pwd',)}))
         if self.fail_next.get(path):
             self.fail_next[path] -= 1
@@ -142,7 +146,18 @@ class FakeMxsDoc:
             item['docId'] = item['id']
             self.dirs[d].append(item)
             return {'status': 'ok', 'data': {'docId': item['id'], 'name': name}}
-        if path in ('/DocSystem/Doc/deleteDocRS.do', '/DocSystem/Doc/renameDoc.do', '/DocSystem/Doc/getDocFileLinkRS.do'):
+        rename_paths = {'rs': '/DocSystem/Doc/renameDocRS.do', 'move_rs': '/DocSystem/Doc/moveDocRS.do',
+                        'copy_rs': '/DocSystem/Doc/copyDocRS.do'}
+        if path in rename_paths.values() and path != rename_paths.get(self.rename_via):
+            return {'__http': 404}
+        if path == '/DocSystem/Doc/renameDoc.do' and not (self.rename_via == 'query' and query_auth):
+            return {'status': 'fail', 'msgInfo': '用户未登录，请先登录！'}
+        if path in ('/DocSystem/Doc/deleteDocRS.do', '/DocSystem/Doc/renameDoc.do', '/DocSystem/Doc/getDocFileLinkRS.do',
+                    '/DocSystem/Doc/renameDocRS.do', '/DocSystem/Doc/moveDocRS.do', '/DocSystem/Doc/copyDocRS.do'):
+            if path.endswith('copyDocRS.do'):
+                if str(f.get('isMove')) != '1' or f.get('srcPath') != f.get('dstPath'):
+                    return {'status': 'fail', 'msgInfo': '假 MxsDoc 只实现同目录移动'}
+                f = dict(f, path=f.get('srcPath'), name=f.get('srcName'))
             d = (f.get('path') or '/').rstrip('/') or '/'
             item = next((x for x in self.dirs.get(d, []) if x['name'] == f.get('name')), None)
             if not item:
@@ -154,8 +169,16 @@ class FakeMxsDoc:
                     for k in [k for k in self.dirs if k == full or k.startswith(full + '/')]:
                         del self.dirs[k]
                 return {'status': 'ok'}
-            if path.endswith('renameDoc.do'):
-                item['name'] = f.get('dstName')
+            if 'rename' in path or 'move' in path or 'copy' in path:
+                new = f.get('dstName')
+                if any(x['name'] == new for x in self.dirs[d]):
+                    return {'status': 'fail', 'msgInfo': new + ' 已存在'}
+                if item['type'] == 2:
+                    base = (d if d != '/' else '') + '/'
+                    old_full, new_full = base + item['name'], base + new
+                    for k in [k for k in self.dirs if k == old_full or k.startswith(old_full + '/')]:
+                        self.dirs[new_full + k[len(old_full):]] = self.dirs.pop(k)
+                item['name'] = new
                 return {'status': 'ok'}
             return {'status': 'ok', 'data': '/DocSystem/Doc/downloadDoc/fake/%s' % item['id']}
         return {'status': 'fail', 'msgInfo': '未实现的接口 ' + path}
@@ -211,7 +234,12 @@ class FakeMxsDoc:
                     with fake.stat_lock:
                         fake.active -= 1
                 with fake.lock:
-                    res = fake.handle(urlsplit(self.path).path, fields)
+                    res = fake.handle(urlsplit(self.path).path, fields, 'authCode=' in (urlsplit(self.path).query or ''))
+                if res.get('__http'):
+                    self.send_response(res['__http'])
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
+                    return
                 data = json.dumps(res, ensure_ascii=False).encode('utf-8')
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json')

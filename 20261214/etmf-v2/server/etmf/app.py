@@ -9,6 +9,7 @@ from .authz import PERMISSION_KEYS, PERMISSION_LABELS, ROLES, compute_access, de
 from .config import Config
 from .db import Database, SCHEMA_VERSION
 from .http import Router, Server, make_handler, not_found
+from .filecache import FileCache
 from .files import Files
 from .projects import Projects, get_project, list_sites
 from .roles import Roles
@@ -16,7 +17,7 @@ from .state import State
 from .mxsdoc import MxClient, MxError, ServiceReader
 from .util import now_iso
 
-APP_VERSION = '2.0.0-phase3'
+APP_VERSION = '2.0.0-phase3+20261216'
 
 
 class App:
@@ -26,6 +27,7 @@ class App:
         self.db.init_schema(config.backup_dir)
         self.mx = mx or MxClient(config)
         self.service = ServiceReader(self.mx, config.mx_service_user, config.mx_service_password)
+        self.filecache = FileCache(config.file_cache_dir, config.file_cache_mb)
         self.auth = Auth(self)
         self.projects = Projects(self)
         self.roles = Roles(self)
@@ -153,6 +155,8 @@ class App:
         r.add('POST', '/api/fs/delete')(F.delete)
         r.add('POST', '/api/fs/rename')(F.rename)
         r.add('POST', '/api/fs/mkdir', admin=True)(F.mkdir)
+        r.add('POST', '/api/fs/batch-rename', admin=True)(F.batch_rename)
+        r.add('POST', '/api/fs/batch-archive', admin=True)(F.batch_archive)
         r.add('POST', '/api/fs/meta')(F.save_meta)
 
         # ---------- v1.27 共享状态兼容接口（过渡期） ----------
@@ -175,6 +179,7 @@ class App:
                    'service_configured': self.service.configured}
             du = shutil.disk_usage(os.path.dirname(os.path.abspath(self.config.db_path)))
             out['disk_free_gb'] = round(du.free / 1024 ** 3, 1)
+            out['file_cache'] = self.filecache.info()
             if not self.service.configured:
                 out.update(ok=False, error='未配置只读服务账号')
                 return out

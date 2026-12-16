@@ -15,7 +15,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 
 def is_auth_code_error(msg):
@@ -309,12 +309,52 @@ class MxClient:
             'reposId': self.cfg.mx_repos_id, 'path': p, 'name': name, 'type': 2 if is_dir else 1,
             'authCode': auth_code}), '删除失败')
 
-    def rename(self, auth_code, dir_path, name, new_name, is_dir=False):
+    # 重命名的「原生」方式（2026-12 发现 renameDoc.do 只认网页登录会话，用授权码调用返回「用户未登录」）。
+    # copy_rs 是 MxsDoc 开放接口文档第 6 条：copyDocRS.do，isMove=1 = 移动/重命名，认授权码。
+    # 其余为备选；依次尝试，调用后由调用方读目录确认真的改名了；成功的方式记住，之后直接用。
+    RENAME_METHODS = ('copy_rs', 'copy_rs_noslash', 'rs', 'move_rs', 'query')
+
+    def rename(self, auth_code, dir_path, name, new_name, is_dir=False, method=None):
+        """method: copy_rs = copyDocRS.do（isMove=1，官方文档的重命名方式）；rs = renameDocRS.do；move_rs = moveDocRS.do（同目录移动 = 改名）；
+        query = renameDoc.do 且授权码同时放在网址参数里。返回 MxsDoc 的响应；接口不存在或不认授权码时
+        抛 MxError(kind='unsupported')，调用方换下一种。"""
         p = dir_path if dir_path.endswith('/') else dir_path + '/'
-        self._ok_or_raise(self.post('/DocSystem/Doc/renameDoc.do', {
-            'reposId': self.cfg.mx_repos_id, 'path': p, 'name': name, 'dstName': new_name,
-            'type': 2 if is_dir else 1, 'commitMsg': '重命名: %s -> %s' % (name, new_name),
-            'authCode': auth_code}), '重命名失败')
+        fields = {'reposId': self.cfg.mx_repos_id, 'path': p, 'name': name, 'dstName': new_name,
+                  'type': 2 if is_dir else 1, 'commitMsg': '重命名: %s -> %s' % (name, new_name),
+                  'authCode': auth_code}
+        method = method or 'copy_rs'
+        if method in ('copy_rs', 'copy_rs_noslash'):
+            path = '/DocSystem/Doc/copyDocRS.do'
+            if method == 'copy_rs_noslash':
+                p = p.rstrip('/') or '/'
+            fields = {'reposId': self.cfg.mx_repos_id, 'srcPath': p, 'srcName': name, 'dstPath': p,
+                      'dstName': new_name, 'isMove': 1, 'authCode': auth_code,
+                      'commitMsg': '重命名: %s -> %s' % (name, new_name)}
+        elif method == 'rs':
+            path = '/DocSystem/Doc/renameDocRS.do'
+        elif method == 'move_rs':
+            path = '/DocSystem/Doc/moveDocRS.do'
+            fields['dstPath'] = p
+        elif method == 'query':
+            path = '/DocSystem/Doc/renameDoc.do?' + urlencode({'authCode': auth_code})
+        else:
+            raise MxError('fail', '未知的重命名方式：%s' % method)
+        try:
+            r = self.post(path, fields)
+        except MxError as e:
+            if e.kind == 'network' and ('HTTP 404' in e.message or 'HTTP 405' in e.message):
+                raise MxError('unsupported', '%s：接口不存在' % method)
+            if e.kind == 'fail' and '非 JSON' in e.message:
+                raise MxError('unsupported', '%s：接口不可用' % method)
+            raise
+        if r.get('status') == 'ok':
+            return r
+        msg = r.get('msgInfo') or '重命名失败'
+        if is_auth_code_error(msg):
+            raise MxError('auth_code', msg, raw=r)
+        if '未登录' in msg or '未登陆' in msg or '请先登录' in msg:
+            raise MxError('unsupported', '%s：%s' % (method, msg), raw=r)
+        raise MxError('fail', msg, raw=r)
 
     def file_link(self, auth_code, dir_path, name):
         """getDocFileLinkRS：返回 /DocSystem/... 相对链接（用户确认可重复使用）。"""

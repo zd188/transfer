@@ -9,6 +9,7 @@
 - 同名规则（决定 D11）：上传遇到同名文件 → 失败；替换 = 同名覆盖。
 """
 import json
+import mimetypes
 import os
 import shutil
 import tempfile
@@ -101,6 +102,7 @@ class Files:
         self.cfg = app.config
         self._name_locks = {}
         self._name_locks_guard = threading.Lock()
+        self._rename_method = None
 
     @contextmanager
     def _name_lock(self, path, name):
@@ -336,6 +338,21 @@ class Files:
                 d['remark'] = encode_meta(build_metas(req.conn, [r])[r['id']])
         return d
 
+    def _remote_item(self, req, path, name):
+        """从（有 30 秒缓存的）目录列表里找文件条目，用来算文件缓存键。找不到返回 None（不缓存，照常下载）。"""
+        try:
+            return next((x for x in self._list_remote(req, path) if x.get('name') == name and x.get('type') != 2), None)
+        except ApiError:
+            return None
+
+    def _cache_key(self, path, name, item):
+        if item is None or not self.app.filecache.enabled:
+            return None
+        size, mtime = item.get('size'), item.get('latestEditTime')
+        if size is None or mtime in (None, ''):
+            return None
+        return self.app.filecache.key(path, name, int(size), mtime)
+
     def download(self, req):
         acc = self.app.access(req)
         path = norm_dir(req.q('path'))
@@ -345,33 +362,92 @@ class Files:
         require_file_scope(acc, loc)
         if purpose != 'preview' and not acc.has_perm(loc.project_id, 'download'):
             raise forbidden('当前账号在该项目没有「下载」权限')
-        try:
-            svc = self._svc()
-            link = svc.file_link(path, name) if svc else self.app.mx.file_link(req.session['mx_auth_code'], path, name)
-            up = self.app.mx.open_link(link)
-        except MxError as e:
-            raise self._mx_error(e, '下载失败')
-        length = up.headers.get('Content-Length')
-        ctype = up.headers.get('Content-Type') or 'application/octet-stream'
+        item = self._remote_item(req, path, name)
+        key = self._cache_key(path, name, item)
+        hit = self.app.filecache.get(key) if key else None
+        up = None
+        if hit is None:
+            try:
+                svc = self._svc()
+                link = svc.file_link(path, name) if svc else self.app.mx.file_link(req.session['mx_auth_code'], path, name)
+                up = self.app.mx.open_link(link)
+            except MxError as e:
+                raise self._mx_error(e, '下载失败')
         if purpose != 'preview':
             with self.app.db.write(req.conn, req.session['account']) as tx:
                 tx.audit('download', '下载：%s' % join(path, name), project_id=loc.project_id, target_type='file',
                          target_id=join(path, name), ip=req.client_ip)
         disp = '%s; filename*=UTF-8\'\'%s' % ('inline' if purpose == 'preview' else 'attachment',
                                               urllib.parse.quote(name, safe=''))
+        # 预览时按扩展名给出类型（MxsDoc 常返回 application/octet-stream，浏览器就不会在页面里直接显示 PDF / 图片）
+        guessed = mimetypes.guess_type(name)[0]
+        if hit is not None:
+            return self._send_cached(req, hit, guessed or 'application/octet-stream', disp)
+        length = up.headers.get('Content-Length')
+        length = int(length) if length and length.isdigit() else None
+        ctype = (guessed if purpose == 'preview' and guessed else None) or up.headers.get('Content-Type') \
+            or 'application/octet-stream'
+        w = self.app.filecache.writer(key, length) if key and length is not None and \
+            length == int(item.get('size') or -1) else None
 
         def gen():
-            while True:
-                b = up.read(256 * 1024)
+            done = False
+            try:
+                while True:
+                    b = up.read(256 * 1024)
+                    if not b:
+                        done = True
+                        break
+                    if w is not None:
+                        w.write(b)
+                    yield b
+            finally:
+                if w is not None:
+                    w.commit() if done else w.abort()
+        return Response(stream=gen(), length=length, content_type=ctype,
+                        headers=[('Content-Disposition', disp), ('Cache-Control', 'private, no-store')], on_close=up.close)
+
+    def _send_cached(self, req, fpath, ctype, disp):
+        """从本机缓存发送，支持 Range（浏览器的 PDF 查看器可以按需分段读取，大 PDF 先显示前几页）。"""
+        size = os.path.getsize(fpath)
+        start, end, status = 0, size - 1, 200
+        rng = (req.headers.get('Range') or '').strip()
+        if rng.startswith('bytes=') and ',' not in rng and size > 0:
+            a, _, b = rng[6:].partition('-')
+            try:
+                if a == '':
+                    start = max(0, size - int(b))
+                else:
+                    start = int(a)
+                    end = min(int(b), size - 1) if b else size - 1
+            except ValueError:
+                start, end = 0, size - 1
+            else:
+                if start > end or start >= size:
+                    return Response({'ok': False, 'error': {'code': 'range', 'message': '请求的范围无效'}}, status=416,
+                                    headers=[('Content-Range', 'bytes */%d' % size)])
+                status = 206
+        f = open(fpath, 'rb')
+        f.seek(start)
+        remaining = end - start + 1
+
+        def gen():
+            left = remaining
+            while left > 0:
+                b = f.read(min(256 * 1024, left))
                 if not b:
                     break
+                left -= len(b)
                 yield b
-        return Response(stream=gen(), length=int(length) if length and length.isdigit() else None,
-                        content_type=ctype, headers=[('Content-Disposition', disp)], on_close=up.close)
+        headers = [('Content-Disposition', disp), ('Accept-Ranges', 'bytes'), ('Cache-Control', 'private, no-store')]
+        if status == 206:
+            headers.append(('Content-Range', 'bytes %d-%d/%d' % (start, end, size)))
+        return Response(stream=gen(), length=remaining, content_type=ctype, status=status, headers=headers,
+                        on_close=f.close)
 
     # ------------------------------------------------------------ 幂等登记
-    def _op_begin(self, req, kind, loc, name, new_name=None):
-        op = (req.q('op') or req.headers.get('X-Client-Op') or '').strip()[:80] or None
+    def _op_begin(self, req, kind, loc, name, new_name=None, op_key=False):
+        op = op_key if op_key is not False else ((req.q('op') or req.headers.get('X-Client-Op') or '').strip()[:80] or None)
         conn = req.conn
         if op:
             r = conn.execute("SELECT * FROM file_ops WHERE client_op_id=?", (op,)).fetchone()
@@ -461,6 +537,8 @@ class Files:
                 self._changed(path)
                 self._op_state(req, op, 'mx_failed', e.message)
                 raise self._mx_error(e, '上传失败')
+            self._changed(path)
+            self._warm_cache(req, path, name, tmp, size)
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
         self._changed(path)
@@ -520,6 +598,19 @@ class Files:
             self._op_state(req, op, 'commit_failed', str(e)[:300])
             raise
         return self._file_result(conn, fid)
+
+    def _warm_cache(self, req, path, name, tmp, size):
+        """刚上传 / 替换的文件直接放进本机文件缓存：审批人第一次打开就不用再从外网 MxsDoc 下载。失败不影响上传。"""
+        if not self.app.filecache.enabled or size > self.app.filecache.max_file_bytes():
+            return
+        try:
+            item = next((x for x in self._list_remote(req, path, fresh=True)
+                         if x.get('name') == name and x.get('type') != 2), None)
+            key = self._cache_key(path, name, item)
+            if key and int(item.get('size') or -1) == size:
+                self.app.filecache.put_file(key, tmp, size)
+        except Exception:
+            pass
 
     def _site_for(self, tx, loc):
         if loc.file_layer != 'site':
@@ -617,12 +708,43 @@ class Files:
             raise not_found('「%s」在服务器上已不存在，请刷新列表' % name)
         if new_name in remote:
             raise ApiError(409, 'exists', '同一目录下已有「%s」' % new_name)
-        conn, account = req.conn, req.session['account']
         op, done = self._op_begin(req, 'rename', loc, name, new_name)
         if done is not None:
             return {'renamed': True}
+        with self._name_lock(path, new_name):
+            self._rename_core(req, acc, loc, path, name, new_name, is_dir, op)
+        return {'renamed': True}
+
+    def _mx_rename(self, req, path, name, new_name, is_dir):
+        """调 MxsDoc 改名。只用原生接口（用户决定）；几种方式依次尝试，调用后读实时目录确认真的改名了。
+        配置 ETMF_MX_RENAME_METHOD 可固定一种；auto 时记住第一次成功的方式。"""
+        fixed = self.cfg.mx_rename_method
+        methods = [fixed] if fixed != 'auto' else (
+            [self._rename_method] if self._rename_method else list(self.app.mx.RENAME_METHODS))
+        tried = []
+        for m in methods:
+            try:
+                self.app.mx.rename(req.session['mx_auth_code'], path, name, new_name, is_dir, method=m)
+            except MxError as e:
+                if e.kind == 'unsupported':
+                    tried.append(e.message)
+                    continue
+                raise
+            now = {x.get('name') for x in self._list_remote(req, path, fresh=True)}
+            if new_name in now and name not in now:
+                if fixed == 'auto':
+                    self._rename_method = m
+                return
+            tried.append('%s：MxsDoc 返回成功但名称没有变化' % m)
+        if self._rename_method and fixed == 'auto' and len(methods) == 1:
+            self._rename_method = None              # 记住的方式失效了（例如 MxsDoc 升级）：下次重新逐个尝试
+        raise MxError('fail', 'MxsDoc 不支持用授权码重命名（%s）。请在 MxsDoc 网页上改名，eTMF 会自动同步'
+                      % '；'.join(tried))
+
+    def _rename_core(self, req, acc, loc, path, name, new_name, is_dir, op):
+        conn, account = req.conn, req.session['account']
         try:
-            self.app.mx.rename(req.session['mx_auth_code'], path, name, new_name, is_dir)
+            self._mx_rename(req, path, name, new_name, is_dir)
         except MxError as e:
             self._changed(path, name if is_dir else None)
             self._op_state(req, op, 'mx_failed', e.message)
@@ -651,7 +773,133 @@ class Files:
             tx.audit('rename', '重命名：%s -> %s' % (join(path, name), new_name), project_id=loc.project_id,
                      target_type='folder' if is_dir else 'file', target_id=fid or join(path, name), ip=req.client_ip)
             self._op_state(req, op, 'committed', file_id=fid, tx=tx)
-        return {'renamed': True}
+
+    # ------------------------------------------------------------ 管理员批量操作（最后一级文件夹内）
+    BATCH_MAX = 500
+
+    def _batch_folder(self, req, path):
+        """批量操作只在「最后一级文件夹」里进行（用户决定）：项目内、没有子文件夹，只处理当前文件夹里的文件。"""
+        loc = self._loc(req, path)
+        if not loc.in_project or loc.kind == 'root':
+            raise bad_request('批量操作只能在项目里的文件夹中进行')
+        items = self._list_remote(req, path, fresh=True)
+        if any(x.get('type') == 2 for x in items):
+            raise bad_request('当前文件夹还有子文件夹；批量操作只能在最后一级文件夹里使用')
+        files = [x for x in items if x.get('type') != 2 and x.get('name')]
+        self._sync_dir(req, loc, files)
+        return loc, {x['name'] for x in files}
+
+    def batch_rename(self, req):
+        """管理员批量重命名（页面上「查找 → 替换为」生成的改名清单，预览确认后提交）。
+        先整体校验（有一项不合格就一项都不改），再逐个调用 MxsDoc；某一个失败不影响其它，逐项返回结果。"""
+        b = req.json()
+        path = norm_dir(b.get('path'))
+        items = b.get('items')
+        if not isinstance(items, list) or not items:
+            raise bad_request('没有要重命名的文件')
+        if len(items) > self.BATCH_MAX:
+            raise bad_request('一次最多重命名 %d 个文件' % self.BATCH_MAX)
+        acc = self.app.access(req)
+        loc, names = self._batch_folder(req, path)
+        pairs, problems, targets = [], [], set()
+        for it in items:
+            it = it if isinstance(it, dict) else {}
+            try:
+                name = check_name(it.get('name'), '原名称')
+                new_name = check_name(it.get('new_name'), '新名称')
+            except ApiError as e:
+                problems.append({'name': it.get('name'), 'new_name': it.get('new_name'), 'error': e.message})
+                continue
+            if name == new_name:
+                continue
+            err = None
+            if name not in names:
+                err = '服务器上已不存在，请刷新列表'
+            elif new_name in names:
+                err = '同一目录下已有「%s」' % new_name
+            elif new_name in targets:
+                err = '和清单里另一个文件改成了同一个名字'
+            if err:
+                problems.append({'name': name, 'new_name': new_name, 'error': err})
+            else:
+                targets.add(new_name)
+                pairs.append((name, new_name))
+        if problems:
+            raise ApiError(409, 'batch_invalid', '有 %d 个文件不能重命名，一个都没有改，请检查后重试' % len(problems),
+                           problems=problems)
+        if not pairs:
+            raise bad_request('新名称和原名称都一样，没有要改的文件')
+        batch = (req.q('op') or '').strip()[:60] or None
+        results = []
+        for i, (name, new_name) in enumerate(pairs):
+            op, done = self._op_begin(req, 'rename', loc, name, new_name, op_key=('%s:%d' % (batch, i)) if batch else None)
+            if done is not None:
+                results.append({'name': name, 'new_name': new_name, 'ok': True})
+                continue
+            try:
+                with self._name_lock(path, new_name):
+                    self._rename_core(req, acc, loc, path, name, new_name, False, op)
+                results.append({'name': name, 'new_name': new_name, 'ok': True})
+            except ApiError as e:
+                results.append({'name': name, 'new_name': new_name, 'ok': False, 'error': e.message})
+                if e.status == 401:
+                    break                                   # MxsDoc 登录过期：后面的也会失败，停下来
+        n_ok = sum(1 for r in results if r['ok'])
+        with self.app.db.write(req.conn, req.session['account']) as tx:
+            tx.audit('batch_rename', '批量重命名：%s，成功 %d 个，失败 %d 个' % (path, n_ok, len(results) - n_ok),
+                     project_id=loc.project_id, target_type='folder', target_id=path, ip=req.client_ip)
+        return {'results': results, 'ok': n_ok, 'failed': len(results) - n_ok}
+
+    def batch_archive(self, req):
+        """管理员批量归档：当前文件夹里勾选的、尚未归档的文件（不论待审批 / 已批准 / 已驳回，用户决定）一次设为已归档。
+        每个文件带上预览时看到的版本号（rv）；期间被别人改过的跳过，不覆盖别人的操作。"""
+        b = req.json()
+        path = norm_dir(b.get('path'))
+        items = b.get('items')
+        if not isinstance(items, list) or not items:
+            raise bad_request('没有要归档的文件')
+        if len(items) > self.BATCH_MAX:
+            raise bad_request('一次最多归档 %d 个文件' % self.BATCH_MAX)
+        comment = str(b.get('comment') or '').strip()[:2000]
+        acc = self.app.access(req)
+        loc, names = self._batch_folder(req, path)
+        conn, account = req.conn, req.session['account']
+        role = role_label(conn, account, loc.project_id, acc.is_admin)
+        results, done_ids = [], []
+        now = now_iso()
+        with self.app.db.write(conn, account) as tx:
+            for it in items:
+                it = it if isinstance(it, dict) else {}
+                name = str(it.get('name') or '')
+                r = tx.execute("SELECT * FROM files WHERE dir_path=? AND name=? AND deleted_at IS NULL",
+                               (path, name)).fetchone()
+                if r is None or name not in names:
+                    results.append({'name': name, 'ok': False, 'error': '服务器上已不存在，请刷新列表'})
+                    continue
+                if r['status'] == 'archived':
+                    results.append({'name': name, 'ok': False, 'error': '已经是已归档'})
+                    continue
+                rv = it.get('rv')
+                if isinstance(rv, int) and rv != r['row_version']:
+                    results.append({'name': name, 'ok': False,
+                                    'error': '刚被其他人修改过（当前：%s），已跳过' % STATUS_LABEL.get(r['status'], r['status'])})
+                    continue
+                tx.execute("UPDATE files SET status='archived', reviewed_by=?, review_date=?, review_comment=?, "
+                           "source=CASE source WHEN 'scan' THEN 'etmf' ELSE source END, "
+                           "row_version=row_version+1, updated_at=?, updated_by=? WHERE id=?",
+                           (account, now, comment, now, account, r['id']))
+                tx.execute("INSERT INTO file_approvals(file_id, action, from_status, to_status, account, role, comment, at, "
+                           "file_row_version) VALUES(?, 'archived', ?, 'archived', ?, ?, ?, ?, ?)",
+                           (r['id'], r['status'], account, role, comment or '批量归档', now, r['row_version'] + 1))
+                tx.audit('archived', '批量归档：%s（原状态：%s）%s' % (join(path, name), STATUS_LABEL.get(r['status'], r['status']),
+                                                              '（%s）' % comment if comment else ''),
+                         project_id=loc.project_id, target_type='file', target_id=r['id'], ip=req.client_ip)
+                done_ids.append(r['id'])
+                results.append({'name': name, 'ok': True, 'from': r['status']})
+            if done_ids:
+                self._bump(tx, loc.project_id, 'approve', path, done_ids[0] if len(done_ids) == 1 else None)
+        n_ok = len(done_ids)
+        return {'results': results, 'ok': n_ok, 'failed': len(results) - n_ok}
 
     # ------------------------------------------------------------ 建目录（仅管理员）
     def mkdir(self, req):
